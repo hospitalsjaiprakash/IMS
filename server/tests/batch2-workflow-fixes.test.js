@@ -543,6 +543,81 @@ describe('Batch 2 Workflow Fixes (#8, #9, #10, #11, #12, #13)', () => {
     );
   });
 
+  test('#11b: GET /api/admin/config hydrates missing numeric defaults and PUT /api/admin/config allows partial boolean toggles while validating submitted numeric bounds', async () => {
+    const missingKeys = [
+      'hod_reminder_1_days',
+      'hod_reminder_2_days',
+      'hod_escalation_1_days',
+      'hod_escalation_2_days',
+      'hod_escalation_3_days',
+      'email_notifications_enabled'
+    ];
+    const snapshotRes = await query(
+      `SELECT key, value, updated_by FROM system_config WHERE key = ANY($1::text[])`,
+      [missingKeys]
+    );
+    const snapshotMap = new Map(snapshotRes.rows.map((r) => [r.key, r]));
+
+    try {
+      // Simulate environments like Staging where the 5 department reminder/escalation rows do not exist yet
+      await query(
+        `DELETE FROM system_config WHERE key = ANY($1::text[])`,
+        [missingKeys.slice(0, 5)]
+      );
+
+      // 1. GET /api/admin/config must hydrate runtime defaults so UI fields are never blank
+      const getRes = await request(app)
+        .get('/api/admin/config')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      assert.equal(getRes.body.hod_reminder_1_days, '5');
+      assert.equal(getRes.body.hod_reminder_2_days, '7');
+      assert.equal(getRes.body.hod_escalation_1_days, '14');
+      assert.equal(getRes.body.hod_escalation_2_days, '21');
+      assert.equal(getRes.body.hod_escalation_3_days, '28');
+
+      // 2. Partial boolean-only PUT must succeed even when numeric rows are absent
+      const toggleRes = await request(app)
+        .put('/api/admin/config')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ email_notifications_enabled: 'false' })
+        .expect(200);
+      assert.equal(toggleRes.body.success, true);
+
+      const maintToggleRes = await request(app)
+        .put('/api/admin/config')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ maintenance_mode: 'false' })
+        .expect(200);
+      assert.equal(maintToggleRes.body.success, true);
+
+      // 3. Invalid submitted numeric values (empty, out-of-range, non-integer) are rejected with 400
+      for (const badVal of ['', '0', '31', '2.5']) {
+        const badRes = await request(app)
+          .put('/api/admin/config')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ hod_reminder_1_days: badVal })
+          .expect(400);
+        assert.equal(badRes.body.code, 'INVALID_CONFIG_VALUE');
+        assert.equal(badRes.body.error, 'Department Feedback 1st Reminder (Days) must be between 1 and 30.');
+      }
+    } finally {
+      for (const k of missingKeys) {
+        if (snapshotMap.has(k)) {
+          const prev = snapshotMap.get(k);
+          await query(
+            `INSERT INTO system_config (key, value, updated_by, updated_at) VALUES ($1, $2, $3, NOW())
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+            [k, prev.value, prev.updated_by ?? null]
+          );
+        } else {
+          await query(`DELETE FROM system_config WHERE key = $1`, [k]);
+        }
+      }
+      invalidateSystemConfigCache();
+    }
+  });
+
   test('#12: Employee search returns is_registered flag for privileged Trainer Picker callers and assignTrainer rejects unregistered HR staff with 400', async () => {
     // 1. Privileged employee search (IMC / Admin who assign trainers) returns is_registered: false for unregistered HR employee
     const imcSearchRes = await request(app)

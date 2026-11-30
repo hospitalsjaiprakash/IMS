@@ -13,6 +13,7 @@ const CONFIG_FIELDS = [
     label: 'Department Feedback 1st Reminder (Days)',
     description: 'Send the first automated reminder email to assigned category feedback staff (Default: 5 days)',
     type: 'number',
+    default: '5',
     min: 1,
     max: 30,
   },
@@ -21,6 +22,7 @@ const CONFIG_FIELDS = [
     label: 'Department Feedback Final Deadline (Days)',
     description: 'Deadline to provide department feedback; sends final reminder (Default: 7 days)',
     type: 'number',
+    default: '7',
     min: 1,
     max: 30,
   },
@@ -29,6 +31,7 @@ const CONFIG_FIELDS = [
     label: 'Department Feedback Overdue Reminder (Days)',
     description: 'Sends an overdue notification to assigned category feedback staff (Default: 14 days)',
     type: 'number',
+    default: '14',
     min: 1,
     max: 60,
   },
@@ -37,6 +40,7 @@ const CONFIG_FIELDS = [
     label: 'Department Feedback Escalation to IMC (Days)',
     description: 'Escalates overdue incident feedback to the IMC committee (Default: 21 days)',
     type: 'number',
+    default: '21',
     min: 1,
     max: 60,
   },
@@ -45,6 +49,7 @@ const CONFIG_FIELDS = [
     label: 'Department Feedback Escalation to Mgmt & IMC (Days)',
     description: 'Escalates long-overdue feedback to Management and IMC (Default: 28 days)',
     type: 'number',
+    default: '28',
     min: 1,
     max: 90,
   },
@@ -53,6 +58,7 @@ const CONFIG_FIELDS = [
     label: 'IMC Feedback Time Limit (Days)',
     description: 'Maximum days allowed for IMC to provide feedback after department feedback is completed.',
     type: 'number',
+    default: '7',
     min: 1,
     max: 30,
   },
@@ -61,6 +67,7 @@ const CONFIG_FIELDS = [
     label: 'Management Feedback Time Limit (Days)',
     description: 'Maximum days allowed for Management to act after IMC submits its assessment.',
     type: 'number',
+    default: '7',
     min: 1,
     max: 30,
   },
@@ -69,6 +76,7 @@ const CONFIG_FIELDS = [
     label: 'Auto-Reminder Frequency (Days)',
     description: 'How often the system sends automated reminders for pending feedback.',
     type: 'number',
+    default: '2',
     min: 1,
     max: 14,
   },
@@ -77,6 +85,7 @@ const CONFIG_FIELDS = [
     label: 'OTP Validity Duration (Minutes)',
     description: 'How long an OTP remains valid for signup or password recovery.',
     type: 'number',
+    default: '10',
     min: 1,
     max: 60,
   },
@@ -110,8 +119,15 @@ export default function AdminSettingsPage() {
   const localConfig = useMemo(() => {
     const merged = { ...(config || {}), ...draftConfig };
     CONFIG_FIELDS.forEach((f) => {
-      if (f.type === 'boolean' && (merged[f.key] === undefined || merged[f.key] === null)) {
+      const hasDraft = Object.prototype.hasOwnProperty.call(draftConfig, f.key);
+      if (f.type === 'boolean' && (merged[f.key] === undefined || merged[f.key] === null || merged[f.key] === '')) {
         merged[f.key] = f.default ? 'true' : 'false';
+      } else if (
+        f.type === 'number' &&
+        !hasDraft &&
+        (merged[f.key] === undefined || merged[f.key] === null || String(merged[f.key]).trim() === '')
+      ) {
+        merged[f.key] = f.default;
       }
     });
     return merged;
@@ -142,16 +158,17 @@ export default function AdminSettingsPage() {
 
   const handleSave = () => {
     for (const f of CONFIG_FIELDS) {
+      if (!Object.prototype.hasOwnProperty.call(draftConfig, f.key)) continue;
       if (f.type === 'number') {
-        const raw = localConfig[f.key];
+        const raw = String(draftConfig[f.key] ?? '').trim();
         const num = Number(raw);
-        if (raw === '' || Number.isNaN(num) || num < f.min || num > f.max) {
+        if (raw === '' || !Number.isInteger(num) || num < f.min || num > f.max) {
           toast.error(`${f.label} must be between ${f.min} and ${f.max}.`);
           return;
         }
       }
     }
-    saveMutation.mutate(localConfig);
+    saveMutation.mutate(draftConfig);
   };
 
   if (isLoading) {
@@ -264,6 +281,23 @@ export default function AdminSettingsPage() {
             </div>
           </div>
         ))}
+      </div>
+      <div className="flex justify-end gap-2">
+        {dirty && (
+          <button type="button" onClick={() => setDraftConfig({})} className="btn-secondary inline-flex items-center gap-1.5">
+            <RefreshCw size={15} />
+            Reset
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={!dirty || saveMutation.isPending}
+          className="btn-primary inline-flex items-center gap-1.5"
+        >
+          {saveMutation.isPending ? <Spinner size={15} className="text-white" /> : <Save size={15} />}
+          Save Changes
+        </button>
       </div>
     </div>
   );

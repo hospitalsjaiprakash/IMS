@@ -7,6 +7,20 @@ const { isPrivilegedRole } = require('../utils/accessControl');
 const { escapeCsvField } = require('../utils/csvSanitizer');
 const { invalidateSystemConfigCache } = require('../utils/systemConfigCache');
 
+const SYSTEM_SETTING_SPECS = {
+  hod_reminder_1_days: { type: 'number', default: '5', min: 1, max: 30, label: 'Department Feedback 1st Reminder (Days)' },
+  hod_reminder_2_days: { type: 'number', default: '7', min: 1, max: 30, label: 'Department Feedback Final Deadline (Days)' },
+  hod_escalation_1_days: { type: 'number', default: '14', min: 1, max: 60, label: 'Department Feedback Overdue Reminder (Days)' },
+  hod_escalation_2_days: { type: 'number', default: '21', min: 1, max: 60, label: 'Department Feedback Escalation to IMC (Days)' },
+  hod_escalation_3_days: { type: 'number', default: '28', min: 1, max: 90, label: 'Department Feedback Escalation to Mgmt & IMC (Days)' },
+  imc_feedback_days: { type: 'number', default: '7', min: 1, max: 30, label: 'IMC Feedback Time Limit (Days)' },
+  mgmt_feedback_days: { type: 'number', default: '7', min: 1, max: 30, label: 'Management Feedback Time Limit (Days)' },
+  auto_reminder_days: { type: 'number', default: '2', min: 1, max: 14, label: 'Auto-Reminder Frequency (Days)' },
+  otp_validity_minutes: { type: 'number', default: '10', min: 1, max: 60, label: 'OTP Validity Duration (Minutes)' },
+  email_notifications_enabled: { type: 'boolean', default: 'true', label: 'Email Notifications' },
+  maintenance_mode: { type: 'boolean', default: 'false', label: 'Maintenance Mode' }
+};
+
 exports.getSystemConfig = async (req, res) => {
   try {
     const result = await query('SELECT * FROM system_config ORDER BY key');
@@ -28,6 +42,11 @@ exports.getSystemConfig = async (req, res) => {
         config[row.key] = row.value;
       }
     });
+    for (const [key, spec] of Object.entries(SYSTEM_SETTING_SPECS)) {
+      if (config[key] === undefined || config[key] === null || String(config[key]).trim() === '') {
+        config[key] = spec.default;
+      }
+    }
     res.json(config);
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch config' });
@@ -41,7 +60,7 @@ exports.updateSystemConfig = async (req, res) => {
     const validatedEntries = [];
     let touchedOfficePortal = false;
 
-    // Validate all URLs upfront before writing any config rows
+    // Validate all submitted settings & URLs upfront before writing any config rows
     for (const [key, value] of Object.entries(updates)) {
       // Ignore synthetic masked indicator fields sent back from settings forms
       if (key.startsWith('has_') || key.endsWith('_masked')) continue;
@@ -53,6 +72,40 @@ exports.updateSystemConfig = async (req, res) => {
         sanitizedForAudit[key] = plainVal ? '[REDACTED]' : '[CLEARED]';
         const storedVal = plainVal ? encryptSecret(plainVal) : '';
         validatedEntries.push([key, storedVal]);
+      } else if (Object.prototype.hasOwnProperty.call(SYSTEM_SETTING_SPECS, key)) {
+        const spec = SYSTEM_SETTING_SPECS[key];
+        if (spec.type === 'number') {
+          const raw = value === null || value === undefined ? '' : String(value).trim();
+          const parsed = /^-?\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
+          if (Number.isNaN(parsed) || parsed < spec.min || parsed > spec.max) {
+            const err = new Error(`${spec.label} must be between ${spec.min} and ${spec.max}.`);
+            err.statusCode = 400;
+            err.code = 'INVALID_CONFIG_VALUE';
+            throw err;
+          }
+          const canonical = String(parsed);
+          sanitizedForAudit[key] = canonical;
+          validatedEntries.push([key, canonical]);
+        } else if (spec.type === 'boolean') {
+          let canonical = null;
+          if (value === true || value === 1) {
+            canonical = 'true';
+          } else if (value === false || value === 0) {
+            canonical = 'false';
+          } else if (typeof value === 'string') {
+            const lower = value.trim().toLowerCase();
+            if (lower === 'true' || lower === '1') canonical = 'true';
+            else if (lower === 'false' || lower === '0') canonical = 'false';
+          }
+          if (canonical === null) {
+            const err = new Error(`${spec.label} must be a boolean value.`);
+            err.statusCode = 400;
+            err.code = 'INVALID_CONFIG_VALUE';
+            throw err;
+          }
+          sanitizedForAudit[key] = canonical;
+          validatedEntries.push([key, canonical]);
+        }
       } else {
         let normalizedVal = value === null || value === undefined ? '' : String(value);
         if (key === 'officeportal_auth_url' && normalizedVal.trim()) {
