@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { adminApi } from '../../api';
 import { Spinner, Pagination, Alert } from '../../components/ui';
 import { ShieldCheck, Activity, Users, Lock } from 'lucide-react';
-import { formatDateTime, ROLE_CONFIG, getApiErrorMessage } from '../../utils/helpers';
+import { formatDateTimeIST, getTodayIstIsoDate, ROLE_CONFIG, getApiErrorMessage } from '../../utils/helpers';
 import toast from 'react-hot-toast';
 
 const ACTION_COLORS = {
@@ -84,7 +84,7 @@ export default function AdminAuditPage() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `audit_logs_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `audit_logs_${getTodayIstIsoDate()}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -228,7 +228,7 @@ export default function AdminAuditPage() {
                   <table className="table w-full">
                     <thead>
                       <tr className="bg-slate-50/80 text-[11px] uppercase tracking-wider text-slate-500 font-bold border-b border-slate-200">
-                        <th className="py-3.5 pl-6">Timestamp</th>
+                        <th className="py-3.5 pl-6">Timestamp (IST)</th>
                         <th className="py-3.5">User</th>
                         <th className="py-3.5">Action Type</th>
                         <th className="py-3.5">Reference ID</th>
@@ -247,7 +247,7 @@ export default function AdminAuditPage() {
                         systemAuditData.logs.map((log) => (
                           <tr key={log.id} className="hover:bg-slate-50/60 transition-colors">
                             <td className="pl-6 py-4 text-xs font-mono font-medium text-slate-500 whitespace-nowrap">
-                              {formatDateTime(log.created_at)}
+                              {formatDateTimeIST(log.created_at)}
                             </td>
                             <td className="py-4">
                               <p className="text-xs font-bold text-slate-900">{log.full_name || 'System Account'}</p>
@@ -356,7 +356,7 @@ export default function AdminAuditPage() {
                         <span>
                           Authorized by <strong className="text-slate-800 font-bold">{a.changed_by_name || 'System Admin'}</strong>
                         </span>
-                        <span className="font-mono text-slate-400 text-[10px] mt-0.5">{formatDateTime(a.created_at)}</span>
+                        <span className="font-mono text-slate-400 text-[10px] mt-0.5">{formatDateTimeIST(a.created_at)}</span>
                       </div>
                     </div>
                   );

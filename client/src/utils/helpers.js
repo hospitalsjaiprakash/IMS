@@ -10,6 +10,39 @@ export const formatDateTime = (d) => {
   try { return format(typeof d === 'string' ? parseISO(d) : d, 'dd-MM-yyyy, hh:mm a'); } catch { return d; }
 };
 
+export const formatDateTimeIST = (d) => {
+  if (!d) return '—';
+  try {
+    const dateObj = d instanceof Date ? d : new Date(d);
+    if (Number.isNaN(dateObj.getTime())) return String(d);
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).formatToParts(dateObj);
+    const get = (type) => parts.find((p) => p.type === type)?.value || '';
+    const period = get('dayPeriod').toUpperCase();
+    return `${get('day')}-${get('month')}-${get('year')}, ${get('hour')}:${get('minute')} ${period} IST`;
+  } catch {
+    return String(d);
+  }
+};
+
+export const getTodayIstIsoDate = () => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const get = (type) => parts.find((p) => p.type === type)?.value || '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+};
+
 export const formatTime = (d) => {
   if (!d) return '—';
   try { return format(typeof d === 'string' ? parseISO(d) : d, 'hh:mm a'); } catch { return d; }

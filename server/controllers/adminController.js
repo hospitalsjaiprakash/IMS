@@ -427,6 +427,35 @@ exports.getAuditActions = async (req, res) => {
   }
 };
 
+function formatIstAuditTimestamp(dateVal) {
+  if (!dateVal) return '';
+  const d = dateVal instanceof Date ? dateVal : new Date(dateVal);
+  if (Number.isNaN(d.getTime())) return String(dateVal);
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  }).formatToParts(d);
+  const get = (type) => parts.find((p) => p.type === type)?.value || '';
+  const period = get('dayPeriod').toUpperCase();
+  return `${get('day')}-${get('month')}-${get('year')}, ${get('hour')}:${get('minute')} ${period} IST`;
+}
+
+function formatIstIsoDate(dateVal = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(dateVal);
+  const get = (type) => parts.find((p) => p.type === type)?.value || '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
 exports.getAuditLogs = async (req, res) => {
   try {
     const { page = 1, limit = 50, action, dateFrom, dateTo } = req.query;
@@ -441,7 +470,9 @@ exports.getAuditLogs = async (req, res) => {
     if (dateTo) { where += ` AND al.created_at < ($${idx++}::date + INTERVAL '1 day')`; params.push(dateTo); }
 
     const result = await query(
-      `SELECT al.*, u.full_name, u.employee_id, i.reference_id
+      `SELECT al.id, al.user_id, al.incident_id, al.action, al.details, al.ip_address,
+              (al.created_at AT TIME ZONE 'Asia/Kolkata') AS created_at,
+              u.full_name, u.employee_id, i.reference_id
        FROM audit_logs al
        LEFT JOIN users u ON u.id = al.user_id
        LEFT JOIN incidents i ON i.id = al.incident_id
@@ -480,7 +511,9 @@ exports.exportAuditLogs = async (req, res) => {
     if (dateTo) { where += ` AND al.created_at < ($${idx++}::date + INTERVAL '1 day')`; params.push(dateTo); }
 
     const result = await query(
-      `SELECT al.*, u.full_name, u.employee_id, i.reference_id
+      `SELECT al.id, al.user_id, al.incident_id, al.action, al.details, al.ip_address,
+              (al.created_at AT TIME ZONE 'Asia/Kolkata') AS created_at,
+              u.full_name, u.employee_id, i.reference_id
        FROM audit_logs al
        LEFT JOIN users u ON u.id = al.user_id
        LEFT JOIN incidents i ON i.id = al.incident_id
@@ -491,12 +524,10 @@ exports.exportAuditLogs = async (req, res) => {
 
     const logs = result.rows;
 
-    let csvContent = 'Date,Time,User,Employee ID,Action,Incident Ref,IP Address,Details\n';
+    let csvContent = 'Timestamp (IST),User,Employee ID,Action,Incident Ref,IP Address,Details\n';
     
     logs.forEach(log => {
-      const dateObj = new Date(log.created_at);
-      const date = dateObj.toLocaleDateString();
-      const time = dateObj.toLocaleTimeString();
+      const timestampIst = formatIstAuditTimestamp(log.created_at);
       const user = log.full_name || 'System';
       const empId = log.employee_id || 'N/A';
       const actionStr = log.action || 'UNKNOWN';
@@ -505,8 +536,7 @@ exports.exportAuditLogs = async (req, res) => {
       const details = log.details ? JSON.stringify(log.details) : '';
 
       csvContent += [
-        escapeCsvField(date),
-        escapeCsvField(time),
+        escapeCsvField(timestampIst),
         escapeCsvField(user),
         escapeCsvField(empId),
         escapeCsvField(actionStr),
@@ -517,7 +547,7 @@ exports.exportAuditLogs = async (req, res) => {
     });
 
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="audit_logs_${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="audit_logs_${formatIstIsoDate()}.csv"`);
     res.send(csvContent);
   } catch (error) {
     console.error('Failed to export audit logs:', error);
@@ -824,8 +854,10 @@ exports.getRoleAudit = async (req, res) => {
 
     const [result, countResult] = await Promise.all([
       query(
-        `SELECT ra.*, u.full_name as employee_name, u.employee_id,
-          c.full_name as changed_by_name
+        `SELECT ra.id, ra.previous_role, ra.new_role, ra.changed_by,
+                (ra.created_at AT TIME ZONE 'Asia/Kolkata') AS created_at,
+                u.full_name as employee_name, u.employee_id,
+                c.full_name as changed_by_name
          FROM role_audit ra
          JOIN users u ON u.id = ra.employee_id
          JOIN users c ON c.id = ra.changed_by
