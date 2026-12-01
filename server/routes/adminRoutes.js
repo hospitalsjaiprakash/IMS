@@ -69,6 +69,12 @@ router.get('/department-reviewers', authenticate, authorize('system_admin'), adm
 router.post('/department-reviewers', authenticate, authorize('system_admin'), adminController.assignDepartmentReviewer);
 router.delete('/department-reviewers/:id', authenticate, authorize('system_admin'), adminController.removeDepartmentReviewer);
 
+// Department Groups (Smart My Team Grouping)
+router.get('/department-groups', authenticate, authorize('system_admin'), adminController.getDepartmentGroups);
+router.post('/department-groups', authenticate, authorize('system_admin'), adminController.createDepartmentGroup);
+router.put('/department-groups/:id', authenticate, authorize('system_admin'), adminController.updateDepartmentGroup);
+router.delete('/department-groups/:id', authenticate, authorize('system_admin'), adminController.deleteDepartmentGroup);
+
 // HRMS Webhook Logs
 router.get('/webhooks/logs', authenticate, authorize('system_admin'), adminController.getWebhookLogs);
 

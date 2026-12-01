@@ -14,6 +14,7 @@ const {
   filterIncidentEventsForUser
 } = require('../utils/accessControl');
 const { getRuntimeSystemConfig } = require('../utils/systemConfigCache');
+const { getExpandedDepartmentsForUser } = require('../utils/departmentGroups');
 
 // =============================================
 // CREATE INCIDENT
@@ -407,7 +408,7 @@ exports.createIncident = async (req, res) => {
 // =============================================
 exports.getIncidents = async (req, res) => {
   try {
-    const { status, severity, incidentCategory, incidentType, dateFrom, dateTo, page = 1, limit = 10, departmentId, reviewStage, viewMode, teamMemberId, teamMemberName, search } = req.query;
+    const { status, severity, incidentCategory, incidentType, dateFrom, dateTo, page = 1, limit = 10, departmentId, reviewStage, viewMode, teamMemberId, teamMemberEmpId, teamMemberName, search } = req.query;
     const offset = (page - 1) * limit;
     const { role, id: userId, department } = req.user;
 
@@ -471,20 +472,59 @@ exports.getIncidents = async (req, res) => {
     )`;
 
     // Unified Staff & Reviewer scoping (never relies on legacy HOD designation/role)
+    let verifiedTeamMember = null;
+    const isUuid = (v) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.trim());
+
+    const resolveVerifiedTeamMember = async (allowedDeptsLower) => {
+      const cleanId = isUuid(teamMemberId) ? teamMemberId.trim() : null;
+      const cleanEmpId = typeof teamMemberEmpId === 'string' && teamMemberEmpId.trim()
+        ? teamMemberEmpId.trim()
+        : (typeof teamMemberId === 'string' && teamMemberId.startsWith('hr:') ? teamMemberId.slice(3).trim() : null);
+
+      if (!cleanId && !cleanEmpId) return null;
+
+      const deptGuard = Array.isArray(allowedDeptsLower)
+        ? `AND LOWER(TRIM(COALESCE(m.department, u.department, ''))) = ANY($3::text[])`
+        : '';
+      const qParams = Array.isArray(allowedDeptsLower)
+        ? [cleanId, cleanEmpId, allowedDeptsLower]
+        : [cleanId, cleanEmpId];
+
+      const tmRes = await query(
+        `SELECT u.id AS user_id,
+                COALESCE(u.employee_id, m.employee_id) AS employee_id,
+                COALESCE(NULLIF(TRIM(u.full_name), ''), m.name) AS full_name
+         FROM master_employees m
+         FULL OUTER JOIN users u
+           ON LOWER(TRIM(u.employee_id)) = LOWER(TRIM(m.employee_id))
+         WHERE (
+           ($1::uuid IS NOT NULL AND u.id = $1::uuid)
+           OR ($2::text IS NOT NULL AND (
+                LOWER(TRIM(COALESCE(m.employee_id, ''))) = LOWER(TRIM($2::text))
+                OR LOWER(TRIM(COALESCE(u.employee_id, ''))) = LOWER(TRIM($2::text))
+              ))
+         )
+         ${deptGuard}
+         LIMIT 1`,
+        qParams
+      );
+      return tmRes.rows[0] || null;
+    };
+
     if (!isPrivilegedRole(req.user)) {
       const { isReviewer } = await getReviewerScope(userId);
       const userEmpCode = String(req.user.employee_id || '').trim();
       const reviewerHrDept = String(department || '').trim();
 
-      if (isReviewer && teamMemberId) {
-        whereClause += ` AND EXISTS (
-          SELECT 1 FROM users tm
-          WHERE tm.id = $${paramIdx}
-            AND $${paramIdx + 1} <> ''
-            AND LOWER(TRIM(COALESCE(tm.department, ''))) = LOWER(TRIM($${paramIdx + 1}))
-        )`;
-        params.push(teamMemberId, reviewerHrDept);
-        paramIdx += 2;
+      if (isReviewer && (teamMemberId || teamMemberEmpId)) {
+        const { normalizedDepartments } = await getExpandedDepartmentsForUser(reviewerHrDept);
+        if (normalizedDepartments.length === 0) {
+          return res.json({ incidents: [], total: 0, page: parseInt(page, 10) || 1, totalPages: 0 });
+        }
+        verifiedTeamMember = await resolveVerifiedTeamMember(normalizedDepartments);
+        if (!verifiedTeamMember) {
+          return res.json({ incidents: [], total: 0, page: parseInt(page, 10) || 1, totalPages: 0 });
+        }
       } else if (isReviewer && ['dept_reviews', 'department'].includes(viewMode)) {
         whereClause += ` AND (
           ${categoryReviewerPredicate(paramIdx)}
@@ -493,14 +533,17 @@ exports.getIncidents = async (req, res) => {
         params.push(userId);
         paramIdx++;
       } else if (isReviewer && viewMode === 'my_team') {
+        const { normalizedDepartments } = await getExpandedDepartmentsForUser(reviewerHrDept);
+        if (normalizedDepartments.length === 0) {
+          return res.json({ incidents: [], total: 0, page: parseInt(page, 10) || 1, totalPages: 0 });
+        }
         whereClause += ` AND EXISTS (
           SELECT 1 FROM incident_responsible_employees ire
           JOIN users ru ON ru.id = ire.employee_id
           WHERE ire.incident_id = i.id
-            AND $${paramIdx} <> ''
-            AND LOWER(TRIM(COALESCE(ru.department, ''))) = LOWER(TRIM($${paramIdx}))
+            AND LOWER(TRIM(COALESCE(ru.department, ''))) = ANY($${paramIdx}::text[])
         )`;
-        params.push(reviewerHrDept);
+        params.push(normalizedDepartments);
         paramIdx++;
       } else if (isReviewer && !viewMode) {
         whereClause += ` AND (
@@ -515,16 +558,32 @@ exports.getIncidents = async (req, res) => {
         params.push(userId, userEmpCode);
         paramIdx += 2;
       }
+    } else if (teamMemberId || teamMemberEmpId) {
+      verifiedTeamMember = await resolveVerifiedTeamMember(null);
+      if (!verifiedTeamMember) {
+        return res.json({ incidents: [], total: 0, page: parseInt(page, 10) || 1, totalPages: 0 });
+      }
     }
-    
-    if (teamMemberId && teamMemberName) {
-      whereClause += ` AND (
-        i.reporter_id = $${paramIdx}
-        OR EXISTS (SELECT 1 FROM incident_responsible_employees ire WHERE ire.incident_id = i.id AND ire.employee_id = $${paramIdx})
-        OR i.responsible_person_name ILIKE $${paramIdx+1}
-      )`;
-      params.push(teamMemberId, `%${teamMemberName}%`);
-      paramIdx += 2;
+
+    if (verifiedTeamMember) {
+      const clauses = [];
+      if (verifiedTeamMember.user_id) {
+        clauses.push(`i.reporter_id = $${paramIdx}`);
+        clauses.push(`EXISTS (SELECT 1 FROM incident_responsible_employees ire WHERE ire.incident_id = i.id AND ire.employee_id = $${paramIdx})`);
+        params.push(verifiedTeamMember.user_id);
+        paramIdx++;
+      }
+      const matchName = String(verifiedTeamMember.full_name || teamMemberName || '').trim();
+      if (matchName) {
+        clauses.push(`i.responsible_person_name ILIKE $${paramIdx}`);
+        params.push(`%${matchName}%`);
+        paramIdx++;
+      }
+      if (clauses.length > 0) {
+        whereClause += ` AND (${clauses.join(' OR ')})`;
+      } else {
+        whereClause += ` AND 1 = 0`;
+      }
     }
 
     if (search && String(search).trim()) {
@@ -1681,10 +1740,7 @@ exports.getDashboardStats = async (req, res) => {
 };
 
 // =============================================
-// GET HOD TEAM
-// =============================================
-// =============================================
-// GET TEAM MEMBERS FOR REVIEWER (Scoped to Own HR Department)
+// GET TEAM MEMBERS FOR REVIEWER (Scoped to Own HR Department Group + Active HR Staff)
 // =============================================
 exports.getHodTeam = async (req, res) => {
   try {
@@ -1700,15 +1756,149 @@ exports.getHodTeam = async (req, res) => {
       return res.status(400).json({ error: 'No HR department found for this user.' });
     }
 
-    const result = await query(
-      `SELECT id, employee_id, full_name, email, phone, department, designation, role
-       FROM users
-       WHERE LOWER(TRIM(COALESCE(department, ''))) = LOWER($1) AND is_active = TRUE
-       ORDER BY full_name ASC`,
-      [ownDept]
-    );
+    const { groupNames, departments, normalizedDepartments } = await getExpandedDepartmentsForUser(ownDept);
+    const includeMeta =
+      req.query.includeMeta === 'true' ||
+      req.query.page !== undefined ||
+      req.query.limit !== undefined ||
+      req.query.search !== undefined ||
+      req.query.department !== undefined;
 
-    res.json(result.rows);
+    const searchTerm = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const subDeptFilter = typeof req.query.department === 'string' ? req.query.department.trim() : '';
+    const pageNum = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 24));
+    const offsetNum = (pageNum - 1) * limitNum;
+
+    // Validate subDeptFilter stays strictly inside the Reviewer's expanded group
+    const effectiveDeptsLower =
+      subDeptFilter && normalizedDepartments.includes(subDeptFilter.toLowerCase())
+        ? [subDeptFilter.toLowerCase()]
+        : normalizedDepartments;
+
+    const baseCte = `
+      WITH hr_active AS (
+        SELECT
+          u.id AS user_id,
+          COALESCE(u.id::text, 'hr:' || m.employee_id) AS id,
+          m.employee_id,
+          COALESCE(NULLIF(TRIM(u.full_name), ''), m.name) AS full_name,
+          COALESCE(NULLIF(TRIM(u.email), ''), m.email) AS email,
+          COALESCE(NULLIF(TRIM(u.phone), ''), m.phone) AS phone,
+          m.department,
+          COALESCE(NULLIF(TRIM(u.designation), ''), m.designation) AS designation,
+          COALESCE(u.role, 'employee') AS role,
+          (u.id IS NOT NULL AND u.password_hash IS NOT NULL AND u.is_active = TRUE) AS is_registered,
+          COALESCE(m.status, 'active') AS hr_status
+        FROM master_employees m
+        LEFT JOIN users u
+          ON LOWER(TRIM(u.employee_id)) = LOWER(TRIM(m.employee_id))
+        WHERE LOWER(TRIM(COALESCE(m.department, ''))) = ANY($1::text[])
+          AND LOWER(COALESCE(m.status, 'active')) NOT IN ('terminated', 'inactive', 'deleted')
+          AND (m.portal_access_disable_date IS NULL OR m.portal_access_disable_date > CURRENT_DATE)
+      ),
+      users_only AS (
+        SELECT
+          u.id AS user_id,
+          u.id::text AS id,
+          u.employee_id,
+          u.full_name,
+          u.email,
+          u.phone,
+          u.department,
+          u.designation,
+          u.role,
+          (u.password_hash IS NOT NULL) AS is_registered,
+          'active'::text AS hr_status
+        FROM users u
+        WHERE u.is_active = TRUE
+          AND LOWER(TRIM(COALESCE(u.department, ''))) = ANY($1::text[])
+          AND NOT EXISTS (
+            SELECT 1 FROM master_employees m
+            WHERE LOWER(TRIM(m.employee_id)) = LOWER(TRIM(u.employee_id))
+          )
+      ),
+      combined AS (
+        SELECT * FROM hr_active
+        UNION ALL
+        SELECT * FROM users_only
+      )
+    `;
+
+    const queryParams = [effectiveDeptsLower];
+    let searchSql = '';
+    if (searchTerm) {
+      queryParams.push(`%${searchTerm}%`);
+      searchSql = `
+        WHERE (
+          full_name ILIKE $2
+          OR employee_id ILIKE $2
+          OR COALESCE(designation, '') ILIKE $2
+          OR COALESCE(department, '') ILIKE $2
+          OR COALESCE(email, '') ILIKE $2
+        )
+      `;
+    }
+
+    if (!includeMeta) {
+      const result = await query(
+        `${baseCte}
+         SELECT id, user_id, employee_id, full_name, email, phone, department, designation, role, is_registered, hr_status
+         FROM combined
+         ${searchSql}
+         ORDER BY LOWER(full_name) ASC, employee_id ASC`,
+        queryParams
+      );
+      return res.json(result.rows);
+    }
+
+    const [countRes, pageRes, deptCountsRes] = await Promise.all([
+      query(
+        `${baseCte}
+         SELECT
+           COUNT(*)::int AS total,
+           COUNT(*) FILTER (WHERE is_registered = TRUE)::int AS registered_count,
+           COUNT(*) FILTER (WHERE is_registered = FALSE)::int AS unregistered_count
+         FROM combined
+         ${searchSql}`,
+        queryParams
+      ),
+      query(
+        `${baseCte}
+         SELECT id, user_id, employee_id, full_name, email, phone, department, designation, role, is_registered, hr_status
+         FROM combined
+         ${searchSql}
+         ORDER BY LOWER(full_name) ASC, employee_id ASC
+         LIMIT $${queryParams.length + 1} OFFSET $${queryParams.length + 2}`,
+        [...queryParams, limitNum, offsetNum]
+      ),
+      query(
+        `${baseCte}
+         SELECT department, COUNT(*)::int AS count
+         FROM combined
+         GROUP BY department
+         ORDER BY LOWER(department) ASC`,
+        [normalizedDepartments]
+      )
+    ]);
+
+    const total = countRes.rows[0]?.total || 0;
+    const registeredCount = countRes.rows[0]?.registered_count || 0;
+    const unregisteredCount = countRes.rows[0]?.unregistered_count || 0;
+
+    res.json({
+      groupNames,
+      ownDepartment: ownDept,
+      departments,
+      departmentBreakdown: deptCountsRes.rows,
+      members: pageRes.rows,
+      total,
+      registeredCount,
+      unregisteredCount,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.max(1, Math.ceil(total / limitNum))
+    });
   } catch (error) {
     console.error('getHodTeam error:', error);
     res.status(500).json({ error: 'Failed to fetch team members.' });
