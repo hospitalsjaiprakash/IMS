@@ -425,6 +425,20 @@ exports.submitImcFeedback = async (req, res) => {
       });
     }
 
+    const VALID_SEVERITIES = ['Minor', 'Major', 'Grave'];
+    const cleanSeverity = typeof severity === 'string' && severity.trim() ? severity.trim() : null;
+    if (cleanSeverity && !VALID_SEVERITIES.includes(cleanSeverity)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Severity must be Minor, Major, or Grave.' });
+    }
+    const effectiveSeverity = cleanSeverity || (VALID_SEVERITIES.includes(incident.severity) ? incident.severity : null);
+    if (!effectiveSeverity) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: 'Please select an incident severity (Minor, Major, or Grave) before submitting IMC assessment.'
+      });
+    }
+
     const imcFeedbackStage = incident.management_decision === 'DISAGREE_REVISE_FEEDBACK' ? 'revised_imc' : 'initial_imc';
     const fbInsertRes = await client.query(
       `INSERT INTO feedbacks (incident_id, author_id, role, feedback_text, stage, proposed_outcome)
@@ -518,7 +532,7 @@ exports.submitImcFeedback = async (req, res) => {
       }
     }
 
-    if (severity || cleanProposedOutcome || anyEmployeeNeedsTraining) {
+    if (effectiveSeverity || cleanProposedOutcome || anyEmployeeNeedsTraining) {
       await client.query(
         `UPDATE incidents 
          SET severity = COALESCE($1, severity), 
@@ -530,7 +544,7 @@ exports.submitImcFeedback = async (req, res) => {
              updated_at = NOW() 
          WHERE id = $5`,
         [
-          severity || null,
+          effectiveSeverity,
           cleanProposedOutcome || null,
           JSON.stringify(Array.isArray(imcResponsibleEmployees) ? imcResponsibleEmployees : []),
           anyEmployeeNeedsTraining,
@@ -538,6 +552,8 @@ exports.submitImcFeedback = async (req, res) => {
         ]
       );
     }
+
+    const incidentWithSeverity = { ...incident, severity: effectiveSeverity };
 
     if (forwardToMd) {
       await client.query(
@@ -554,7 +570,7 @@ exports.submitImcFeedback = async (req, res) => {
           'incident_to_md'
         );
         if (md.email) {
-          sendEmail(md.email, templates.incidentToManagement(incident, md)).catch(() => {});
+          sendEmail(md.email, templates.incidentToManagement(incidentWithSeverity, md)).catch(() => {});
         }
       }
     }
@@ -570,11 +586,11 @@ exports.submitImcFeedback = async (req, res) => {
       statusBefore: incident.status,
       statusAfter: forwardToMd ? 'with_head_management' : incident.status,
       title: isRevised ? `IMC Revised Quality Assessment (Round ${imcRound})` : 'IMC Quality Assessment & Proposed Outcome',
-      summary: `Assessed Severity: ${severity || incident.severity || 'Minor'} · Proposed Outcome: ${cleanProposedOutcome || 'No Action'}`,
+      summary: `Assessed Severity: ${effectiveSeverity} · Proposed Outcome: ${cleanProposedOutcome || 'No Action'}`,
       payload: {
         round_no: imcRound,
         is_revised: isRevised,
-        severity: severity || incident.severity,
+        severity: effectiveSeverity,
         proposed_outcome: cleanProposedOutcome || 'No Action',
         responsible_employees: imcResponsibleEmployees,
         feedback_text: feedbackText,

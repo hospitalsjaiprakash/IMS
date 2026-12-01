@@ -540,7 +540,8 @@ function renderEventPayload(event, payload, incident) {
   if (type === 'INCIDENT_CREATED') {
     const incDate = payload.incident_date || payload.incidentDate;
     const incTime = payload.incident_time || payload.incidentTime;
-    const severity = payload.reported_severity || payload.reportedSeverity || payload.severity;
+    const rawSeverity = payload.reported_severity || payload.reportedSeverity || payload.severity;
+    const validSeverity = rawSeverity && rawSeverity !== 'Pending' ? rawSeverity : null;
     const rawCats = payload.incident_categories || payload.incidentCategories || incident?.incident_categories;
     const categoryDisplay = Array.isArray(rawCats) && rawCats.length > 0
       ? rawCats.join(', ')
@@ -550,7 +551,7 @@ function renderEventPayload(event, payload, incident) {
     const hasResp = payload.has_responsible_person ?? incident?.has_responsible_person;
 
     return (
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-white p-2.5 rounded-lg border border-slate-200 text-xs">
+      <div className={`grid grid-cols-2 ${validSeverity ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-2 bg-white p-2.5 rounded-lg border border-slate-200 text-xs`}>
         <div>
           <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Incident Date</span>
           <span className="font-semibold text-slate-800">{formatDate(incDate)}</span>
@@ -559,25 +560,21 @@ function renderEventPayload(event, payload, incident) {
           <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Incident Time</span>
           <span className="font-semibold text-slate-800">{incTime ? formatTime(`1970-01-01T${incTime}`) : '—'}</span>
         </div>
-        <div>
-          <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Assigned Severity</span>
-          {severity ? (
-            <span className={`px-2 py-0.5 rounded text-[11px] font-bold inline-block ${getSeverityClass(severity)}`}>
-              {severity}
+        {validSeverity && (
+          <div>
+            <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Assigned Severity</span>
+            <span className={`px-2 py-0.5 rounded text-[11px] font-bold inline-block ${getSeverityClass(validSeverity)}`}>
+              {validSeverity}
             </span>
-          ) : (
-            <span className="px-2 py-0.5 rounded text-[11px] font-semibold inline-block bg-slate-100 text-slate-500">
-              Pending
-            </span>
-          )}
-        </div>
-        <div>
+          </div>
+        )}
+        <div className={validSeverity ? '' : 'col-span-2 sm:col-span-1'}>
           <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Category</span>
           <span className="font-semibold text-slate-800 truncate block" title={categoryDisplay}>
             {categoryDisplay}
           </span>
         </div>
-        <div className="col-span-2 sm:col-span-4 bg-slate-50/80 p-2 rounded border border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+        <div className={`col-span-2 ${validSeverity ? 'sm:col-span-4' : 'sm:col-span-3'} bg-slate-50/80 p-2 rounded border border-slate-100 flex items-center justify-between gap-2 flex-wrap`}>
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="text-[10px] font-bold uppercase text-slate-500">Responsible Employee(s):</span>
             <span className="font-bold text-slate-800 text-xs">
@@ -591,7 +588,7 @@ function renderEventPayload(event, payload, incident) {
           )}
         </div>
         {description && (
-          <div className="col-span-2 sm:col-span-4 pt-1.5 border-t border-slate-100 mt-0.5">
+          <div className={`col-span-2 ${validSeverity ? 'sm:col-span-4' : 'sm:col-span-3'} pt-1.5 border-t border-slate-100 mt-0.5`}>
             <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Reporter Narrative / Description</span>
             <p className="text-slate-800 whitespace-pre-wrap leading-relaxed bg-slate-50 p-2 rounded border border-slate-100 text-xs">
               {description}
@@ -933,12 +930,14 @@ function renderEventPayload(event, payload, incident) {
     return (
       <div className="bg-white p-2.5 rounded-lg border border-indigo-200 space-y-2 text-xs">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-indigo-50/40 p-2 rounded border border-indigo-100">
-          <div>
-            <span className="text-[10px] font-bold uppercase text-indigo-900 block mb-0.5">IMC Evaluated Severity</span>
-            <span className={`px-2 py-0.5 rounded text-[11px] font-bold inline-block ${getSeverityClass(payload.severity)}`}>
-              {payload.severity || 'Pending'}
-            </span>
-          </div>
+          {payload.severity && payload.severity !== 'Pending' && (
+            <div>
+              <span className="text-[10px] font-bold uppercase text-indigo-900 block mb-0.5">IMC Evaluated Severity</span>
+              <span className={`px-2 py-0.5 rounded text-[11px] font-bold inline-block ${getSeverityClass(payload.severity)}`}>
+                {payload.severity}
+              </span>
+            </div>
+          )}
           <div>
             <span className="text-[10px] font-bold uppercase text-indigo-900 block mb-0.5">IMC Recommended Outcome(s)</span>
             <div className="flex flex-wrap gap-1 mt-0.5">

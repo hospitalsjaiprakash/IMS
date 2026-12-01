@@ -198,20 +198,16 @@ export default function CaseStoryMiniMap({
 
         {/* METRICS ROW */}
         <div className="grid grid-cols-2 gap-2 text-xs">
-          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Assigned Severity</span>
-            {incident?.severity ? (
+          {incident?.severity && incident.severity !== 'Pending' && (
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Assigned Severity</span>
               <span className={`px-2 py-0.5 rounded text-[11px] font-bold inline-block ${getSeverityClass(incident.severity)}`}>
                 {incident.severity}
               </span>
-            ) : (
-              <span className="px-2 py-0.5 rounded text-[11px] font-semibold inline-block bg-slate-100 text-slate-500">
-                Pending
-              </span>
-            )}
-          </div>
+            </div>
+          )}
 
-          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+          <div className={`p-2.5 rounded-xl bg-slate-50 border border-slate-100 ${incident?.severity && incident.severity !== 'Pending' ? '' : 'col-span-2'}`}>
             <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Turnaround Time</span>
             <span className="font-extrabold text-slate-800 flex items-center gap-1">
               <Clock size={12} className="text-slate-400" />

@@ -218,7 +218,7 @@ exports.createIncident = async (req, res) => {
     // If active category reviewers are mapped, route to 'with_hod' (Initial Review);
     // if no reviewer is mapped yet, route straight to 'with_imc' so the incident never orphans.
     const status = mappedAssignees.length > 0 ? 'with_hod' : 'with_imc';
-    const severity = 'Pending';
+    const severity = null;
 
     // Insert incident
     const incidentResult = await client.query(
@@ -313,7 +313,6 @@ exports.createIncident = async (req, res) => {
         main_location_id: incident.main_location_id,
         sub_location_id: incident.sub_location_id,
         occurred_to: incident.occurred_to,
-        reported_severity: incident.severity,
         incident_category: incident.incident_category,
         incident_type: incident.incident_type,
         category_types: resolvedCategories.map(c => ({
@@ -377,7 +376,7 @@ exports.createIncident = async (req, res) => {
     }
 
     await auditLog(req.user.id, 'INCIDENT_CREATED', incident.id, {
-      referenceId: refId.referenceId, severity, incidentType
+      referenceId: refId.referenceId, incidentType
     }, req.ip);
 
     // Emit lightweight socket invalidation signal (no incident PII/department payload)
@@ -820,6 +819,7 @@ exports.exportIncidents = async (req, res) => {
     // Neutralize potential spreadsheet formula injection in exported text cells
     const incidentsList = result.rows.map((row) => ({
       ...row,
+      severity: row.severity && row.severity !== 'Pending' ? row.severity : null,
       reference_id: sanitizeCsvCell(row.reference_id),
       incident_category: sanitizeCsvCell(row.incident_category),
       incident_type: sanitizeCsvCell(row.incident_type),
@@ -1351,7 +1351,11 @@ exports.getDashboardStats = async (req, res) => {
         COUNT(*) FILTER (WHERE i.status NOT IN ('resolved','closed','withdrawn') AND i.created_at < NOW() - INTERVAL '7 days') as overdue_count
         FROM incidents i WHERE 1=1 ${scopeFilter}`, params),
 
-      query(`SELECT i.severity, COUNT(*) as count FROM incidents i WHERE i.status != 'withdrawn' ${scopeFilter}
+      query(`SELECT i.severity, COUNT(*) as count FROM incidents i
+        WHERE i.status != 'withdrawn'
+          AND i.severity IS NOT NULL
+          AND i.severity IN ('Minor', 'Major', 'Grave')
+          ${scopeFilter}
         GROUP BY i.severity`, params),
 
       query(`SELECT i.incident_type, COUNT(*) as count FROM incidents i WHERE i.status != 'withdrawn' ${scopeFilter}

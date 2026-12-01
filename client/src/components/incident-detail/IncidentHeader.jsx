@@ -73,7 +73,9 @@ export default function IncidentHeader({ incident, actions, user }) {
                 Generate PDF
               </button>
             )}
-            <SeverityBadge severity={incident.severity || 'Pending'} />
+            {incident.severity && incident.severity !== 'Pending' && (
+              <SeverityBadge severity={incident.severity} />
+            )}
           </div>
         </div>
       </div>

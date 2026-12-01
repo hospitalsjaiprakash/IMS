@@ -9,6 +9,8 @@ import { GlassTooltip } from '../ui/GlassTooltip';
 const COLORS_SEVERITY = { Minor: '#22c55e', Major: '#f59e0b', Grave: '#d946ef' };
 const COLORS_PIE = ['#0e95ea', '#22c55e', '#f59e0b', '#d946ef', '#ef4444', '#6366f1', '#14b8a6', '#f97316'];
 
+const VALID_SEVERITIES = new Set(['Minor', 'Major', 'Grave']);
+
 export function MonthlySeverityCharts({
   monthly = [],
   bySeverity = [],
@@ -17,7 +19,9 @@ export function MonthlySeverityCharts({
   monthlyTitle = 'Monthly Trend',
   showTypeChart = false,
 }) {
-  const nonZeroSeverity = bySeverity.filter(s => (s.count || 0) > 0);
+  const nonZeroSeverity = bySeverity.filter(
+    s => VALID_SEVERITIES.has(s.severity) && (s.count || 0) > 0
+  );
   const typeChartHeight = Math.max(200, Math.min(420, byType.length * 36 + 24));
 
   return (
@@ -49,7 +53,7 @@ export function MonthlySeverityCharts({
         <div className="card p-5">
           <h3 className="text-sm font-semibold text-slate-800 mb-4">By Severity</h3>
           {nonZeroSeverity.length === 0 ? (
-            <EmptyState icon={Activity} title="No Data Available" message="There are no incidents to categorize by severity." />
+            <EmptyState icon={Activity} title="No Data Available" message="No incidents have been classified by IMC yet." />
           ) : (
             <ResponsiveContainer width="100%" height={200}>
               <PieChart>

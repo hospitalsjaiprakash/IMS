@@ -212,7 +212,7 @@ export default function IncidentsListPage() {
           'Incident Category': Array.isArray(inc.incident_categories) && inc.incident_categories.length ? inc.incident_categories.join(', ') : (inc.incident_category || 'N/A'),
           'Incident Type': inc.incident_type || 'N/A',
           'Occurred To': inc.occurred_to || 'N/A',
-          'Severity': inc.severity || 'Pending',
+          'Severity': inc.severity && inc.severity !== 'Pending' ? inc.severity : '',
           'Location': `${inc.main_location_name || 'N/A'}${inc.sub_location_name ? ` - ${inc.sub_location_name}` : ''}`,
           'Current Status': getStatusLabel(inc.status) || inc.status,
           'Incident Date': formatDate(inc.incident_date || inc.created_at),
@@ -457,7 +457,9 @@ export default function IncidentsListPage() {
                   <p><span className="font-medium text-slate-700">Date:</span> {formatDate(inc.incident_date)}</p>
                 </div>
                 <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                  <SeverityBadge severity={inc.severity || 'Pending'} />
+                  <div>
+                    {inc.severity && inc.severity !== 'Pending' && <SeverityBadge severity={inc.severity} />}
+                  </div>
                   <StatusBadge status={inc.status} />
                 </div>
               </div>
@@ -501,7 +503,13 @@ export default function IncidentsListPage() {
                         {getCategoryDisplay(inc)}
                       </td>
                     )}
-                    {visibleColumns.includes('severity') && <td><SeverityBadge severity={inc.severity || 'Pending'} /></td>}
+                    {visibleColumns.includes('severity') && (
+                      <td>
+                        {inc.severity && inc.severity !== 'Pending'
+                          ? <SeverityBadge severity={inc.severity} />
+                          : <span className="text-slate-400">—</span>}
+                      </td>
+                    )}
                     {visibleColumns.includes('status') && <td><StatusBadge status={inc.status} /></td>}
                     {visibleColumns.includes('date') && <td className="text-xs text-slate-500">{formatDate(inc.incident_date)}</td>}
                     <td><ChevronRight size={16} className="text-slate-400" /></td>

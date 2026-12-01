@@ -242,7 +242,7 @@ describe('Batch 2 Workflow Fixes (#8, #9, #10, #11, #12, #13)', () => {
          reference_id, year, seq_number, reporter_id, incident_date, incident_time,
          main_location_id, occurred_to, severity, incident_category, incident_type,
          description, status
-       ) VALUES ($1, 2026, $2, $3, CURRENT_DATE, '10:00', $4, 'Patient', 'Pending', 'General', 'Other', $5, 'with_imc')
+       ) VALUES ($1, 2026, $2, $3, CURRENT_DATE, '10:00', $4, 'Patient', NULL, 'General', 'Other', $5, 'with_imc')
        RETURNING id`,
       [`JPHRC/IMS/2026/9${Math.floor(1000 + Math.random() * 8999)}`, Math.floor(100000 + Math.random() * 899999), catReviewerEmp.id, mainLocationId, `Personal active ${tag}`]
     );
@@ -255,7 +255,7 @@ describe('Batch 2 Workflow Fixes (#8, #9, #10, #11, #12, #13)', () => {
          reference_id, year, seq_number, reporter_id, incident_date, incident_time,
          main_location_id, occurred_to, severity, incident_category, incident_type,
          description, status
-       ) VALUES ($1, 2026, $2, $3, CURRENT_DATE, '10:15', $4, 'Patient', 'Pending', 'General', 'Other', $5, 'withdrawn')
+       ) VALUES ($1, 2026, $2, $3, CURRENT_DATE, '10:15', $4, 'Patient', NULL, 'General', 'Other', $5, 'withdrawn')
        RETURNING id`,
       [`JPHRC/IMS/2026/9${Math.floor(1000 + Math.random() * 8999)}`, Math.floor(100000 + Math.random() * 899999), catReviewerEmp.id, mainLocationId, `Personal withdrawn ${tag}`]
     );
@@ -324,7 +324,7 @@ describe('Batch 2 Workflow Fixes (#8, #9, #10, #11, #12, #13)', () => {
          reference_id, year, seq_number, reporter_id, incident_date, incident_time,
          main_location_id, occurred_to, severity, incident_category, incident_type,
          description, status
-       ) VALUES ($1, 2026, $2, $3, CURRENT_DATE, '11:30', $4, 'Patient', 'Pending', 'Clinical', 'Training', $5, 'training_in_progress')
+       ) VALUES ($1, 2026, $2, $3, CURRENT_DATE, '11:30', $4, 'Patient', NULL, 'Clinical', 'Training', $5, 'training_in_progress')
        RETURNING id`,
       [`JPHRC/IMS/2026/8${Math.floor(1000 + Math.random() * 8999)}`, Math.floor(200000 + Math.random() * 699999), regularEmp.id, mainLocationId, `HOD Trainer incident ${tag}`]
     );
@@ -469,7 +469,7 @@ describe('Batch 2 Workflow Fixes (#8, #9, #10, #11, #12, #13)', () => {
          description, status, created_at, last_reminder_day, reminder_last_sent
        ) VALUES (
          $1, 2026, $2, $3, CURRENT_DATE - INTERVAL '6 days', '09:00',
-         $4, 'Patient', 'Pending', $5, 'Type', 'Cron HOD auto reminder test', 'with_hod',
+         $4, 'Patient', NULL, $5, 'Type', 'Cron HOD auto reminder test', 'with_hod',
          NOW() - INTERVAL '6 days', 5, NOW() - INTERVAL '3 days'
        ) RETURNING id, reference_id`,
       [`JPHRC/IMS/2026/7${Math.floor(1000 + Math.random() * 8999)}`, Math.floor(300000 + Math.random() * 599999), regularEmp.id, mainLocationId, catAssigned.name]
@@ -489,7 +489,7 @@ describe('Batch 2 Workflow Fixes (#8, #9, #10, #11, #12, #13)', () => {
          description, status, created_at
        ) VALUES (
          $1, 2026, $2, $3, CURRENT_DATE - INTERVAL '4 days', '09:00',
-         $4, 'Patient', 'Pending', 'General', 'Type', 'Cron IMC deadline test', 'with_imc',
+         $4, 'Patient', NULL, 'General', 'Type', 'Cron IMC deadline test', 'with_imc',
          NOW() - INTERVAL '4 days'
        ) RETURNING id, reference_id`,
       [`JPHRC/IMS/2026/7${Math.floor(1000 + Math.random() * 8999)}`, Math.floor(300000 + Math.random() * 599999), regularEmp.id, mainLocationId]

@@ -223,7 +223,11 @@ function IncidentDetailedTable({ incidents }) {
                 <div className="text-xs text-slate-500 line-clamp-1" title={inc.incident_type}>{inc.incident_type}</div>
               </td>
               <td className="py-3 px-6">
-                <SeverityBadge severity={inc.severity || 'Pending'} />
+                {inc.severity && inc.severity !== 'Pending' ? (
+                  <SeverityBadge severity={inc.severity} />
+                ) : (
+                  <span className="text-slate-400">—</span>
+                )}
               </td>
               <td className="py-3 px-6">
                 <StatusBadge status={inc.status} />

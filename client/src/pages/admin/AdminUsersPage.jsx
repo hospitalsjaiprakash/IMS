@@ -540,10 +540,10 @@ function IncidentDetailedTable({ incidents }) {
                 </div>
               </td>
               <td className="py-3 px-6">
-                {inc.severity ? (
+                {inc.severity && inc.severity !== 'Pending' ? (
                   <SeverityBadge severity={inc.severity} />
                 ) : (
-                  <span className="badge badge-gray">Pending</span>
+                  <span className="text-slate-400">—</span>
                 )}
               </td>
               <td className="py-3 px-6">
