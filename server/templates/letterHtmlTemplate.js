@@ -44,12 +44,11 @@ function loadLetterheadAssets() {
   if (!cachedHeaderLogoBase64) {
     const headerPath = path.join(__dirname, '../assets/letterhead/jph-header-logo.png');
     const watermarkPath = path.join(__dirname, '../assets/letterhead/jph-round-watermark.png');
-    const nabhPath = path.join(__dirname, '../assets/letterhead/nabh-accredited-logo.svg');
+    const nabhPath = path.join(__dirname, '../assets/letterhead/nabh-logo.png');
 
     cachedHeaderLogoBase64 = fs.existsSync(headerPath) ? fs.readFileSync(headerPath).toString('base64') : '';
     cachedWatermarkBase64 = fs.existsSync(watermarkPath) ? fs.readFileSync(watermarkPath).toString('base64') : '';
-    const nabhSvg = fs.existsSync(nabhPath) ? fs.readFileSync(nabhPath, 'utf8') : '';
-    cachedNabhBase64 = nabhSvg ? Buffer.from(nabhSvg).toString('base64') : '';
+    cachedNabhBase64 = fs.existsSync(nabhPath) ? fs.readFileSync(nabhPath).toString('base64') : '';
   }
 
   return {
@@ -170,7 +169,9 @@ function getHeaderTemplate() {
     }
     .nabh-img {
       height: 58px;
-      width: auto;
+      width: 58px;
+      object-fit: contain;
+      display: block;
     }
   </style>
   <div class="header-wrap">
@@ -203,7 +204,7 @@ function getHeaderTemplate() {
           </div>
         </div>
         <div class="nabh-col">
-          <img class="nabh-img" src="data:image/svg+xml;base64,${nabhBase64}" alt="NABH Accredited" />
+          <img class="nabh-img" src="data:image/png;base64,${nabhBase64}" alt="NABH Accredited" />
         </div>
       </div>
     </div>

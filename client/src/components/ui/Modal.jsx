@@ -32,7 +32,7 @@ function useModalBehavior(open, onClose) {
   }, [open, onClose]);
 }
 
-export function Modal({ open, onClose, title, children, footer, size = 'md' }) {
+export function Modal({ open, onClose, title, children, footer, size = 'md', bodyClassName = '' }) {
   useModalBehavior(open, onClose);
   if (!open) return null;
 
@@ -42,7 +42,10 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }) {
     lg: 'max-w-2xl',
     xl: 'max-w-4xl',
     full: 'max-w-6xl',
+    workspace: 'w-[96vw] max-w-[1540px] h-[92vh] max-h-[92vh] flex flex-col overflow-hidden',
   };
+
+  const isWorkspace = size === 'workspace';
 
   return createPortal(
     <div
@@ -52,7 +55,7 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }) {
       onClick={(e) => e.target === e.currentTarget && onClose?.()}
     >
       <div className={`modal-box ${sizes[size] || sizes.md}`}>
-        <div className="modal-header">
+        <div className={`modal-header ${isWorkspace ? 'shrink-0 py-3.5 px-5' : ''}`}>
           <h2 className="modal-title">{title}</h2>
           <button
             type="button"
@@ -63,8 +66,8 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }) {
             <X size={18} />
           </button>
         </div>
-        <div className="modal-body">{children}</div>
-        {footer && <div className="modal-footer">{footer}</div>}
+        <div className={`modal-body ${isWorkspace ? 'flex-1 min-h-0 overflow-hidden' : ''} ${bodyClassName}`}>{children}</div>
+        {footer && <div className={`modal-footer ${isWorkspace ? 'shrink-0 py-3.5 px-5' : ''}`}>{footer}</div>}
       </div>
     </div>,
     document.body
