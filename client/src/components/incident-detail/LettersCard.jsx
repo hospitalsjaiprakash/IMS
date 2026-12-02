@@ -185,24 +185,35 @@ export default function LettersCard({
     }
   };
 
-  const getTemplateTypeBadge = (type) => {
-    const t = (type || '').toLowerCase();
-    if (t.includes('penalty')) {
-      return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">Warning &amp; Financial Penalty</span>;
+  const getTemplateTypeBadge = (letter) => {
+    const type = typeof letter === 'string' ? letter : (letter?.template_type || letter?.letter_type || '');
+    const customLabel = typeof letter === 'object'
+      ? (letter?.template_name || letter?.template_name_snapshot || '')
+      : '';
+    const t = String(type || '').toLowerCase();
+    const fallbackLabel = customLabel || (t
+      ? t.replace(/[_-]+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()).trim()
+      : 'Official Letter');
+
+    if (t.includes('penalty') || t.includes('termination')) {
+      return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">{customLabel || (t.includes('penalty') ? 'Warning & Financial Penalty' : fallbackLabel)}</span>;
     }
-    if (t.includes('warning')) {
-      return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">Warning Letter</span>;
+    if (t.includes('warning') || t.includes('suspension') || t.includes('demotion')) {
+      return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">{customLabel || (t.includes('warning') ? 'Warning Letter' : fallbackLabel)}</span>;
+    }
+    if (t.includes('disciplinary')) {
+      return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded">{fallbackLabel}</span>;
     }
     if (t.includes('training')) {
-      return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">Mandatory Training Directive</span>;
+      return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">{customLabel || 'Mandatory Training Directive'}</span>;
     }
     if (t.includes('advisory')) {
-      return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded">Advisory Letter</span>;
+      return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded">{customLabel || 'Advisory Letter'}</span>;
     }
-    if (t.includes('suggestion')) {
-      return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">Suggestion Letter</span>;
+    if (t.includes('suggestion') || t.includes('transfer')) {
+      return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">{customLabel || (t.includes('suggestion') ? 'Suggestion Letter' : fallbackLabel)}</span>;
     }
-    return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-700 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded">Official Letter</span>;
+    return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-700 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded">{fallbackLabel}</span>;
   };
 
   if (!employeeLetters.length && !isPendingLetterGeneration && !isPendingMgmtApproval) {
@@ -386,7 +397,7 @@ export default function LettersCard({
                               title="Click to preview official letterhead"
                             >
                               <FileText size={10} />
-                              {l.ref_number || l.reference_number || 'Draft'}: {l.template_type?.replace(/_/g, ' ') || 'Letter'}
+                              {l.ref_number || l.reference_number || 'Draft'}: {l.template_name || l.template_name_snapshot || l.template_type?.replace(/_/g, ' ') || 'Letter'}
                             </button>
                           ))
                         ) : (
@@ -444,7 +455,7 @@ export default function LettersCard({
                         <span className="font-mono text-[11px] font-bold text-slate-800 bg-white px-2 py-0.5 rounded border border-slate-200">
                           {letter.ref_number || letter.reference_number || 'PENDING REF'}
                         </span>
-                        {getTemplateTypeBadge(letter.template_type || letter.letter_type)}
+                        {getTemplateTypeBadge(letter)}
                       </div>
                       <h4 className="text-xs font-bold text-slate-800 mt-1 truncate">
                         {letter.employee_name || letter.recipient_name || 'Staff Member'}

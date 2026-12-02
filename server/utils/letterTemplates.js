@@ -1,4 +1,9 @@
 const { numberToWords } = require('./numberToWords');
+const {
+  buildTemplateContext,
+  interpolateTemplate,
+  computeSalutation
+} = require('./letterTemplateEngine');
 
 /**
  * Format date in DD/MM/YYYY
@@ -280,33 +285,54 @@ Kindly take note of these directives and ensure full compliance with hospital st
 };
 
 /**
- * Pre-populate all fields for a letter given the template type, employee, and incident
+ * Pre-populate all fields for a letter given the template type (or live DB template), employee, and incident
  */
-function buildInitialLetterData({ templateType, employee, incident, yearSeq = '001', penaltyAmount = null }) {
+function buildInitialLetterData({ templateType, employee, incident, yearSeq = '001', penaltyAmount = null, dbTemplate = null }) {
   const currentYear = new Date().getFullYear();
-  const refNum = `JPHRC/IMC/${currentYear}/${yearSeq}`;
+  const prefix = (dbTemplate?.reference_prefix && String(dbTemplate.reference_prefix).trim()) || 'JPHRC/IMC';
+  const refNum = `${prefix}/${currentYear}/${yearSeq}`;
   const def = TEMPLATE_DEFINITIONS[templateType] || TEMPLATE_DEFINITIONS.advisory_letter;
+  const letterDateIso = new Date().toISOString().split('T')[0];
 
   const penaltyWords = penaltyAmount ? numberToWords(penaltyAmount) : '';
-  const body = def.generateBody({
-    employee,
-    incident,
-    penaltyAmount,
-    penaltyAmountWords: penaltyWords
-  });
-
   const empName = employee.name || employee.full_name || 'Staff Member';
-  const salutation = empName.toLowerCase().startsWith('dr.')
-    ? 'Dear Doctor,'
-    : `Dear ${empName.split(' ')[0] || empName},`;
+  const defaultSalutation = computeSalutation(empName);
+
+  let subject = def.subject;
+  let salutation = defaultSalutation;
+  let body = '';
+
+  if (dbTemplate) {
+    const context = buildTemplateContext({
+      employee,
+      incident,
+      referenceNumber: refNum,
+      letterDate: letterDateIso,
+      penaltyAmount,
+      penaltyAmountWords: penaltyWords
+    });
+    subject = interpolateTemplate(dbTemplate.subject_template || dbTemplate.name || def.subject, context);
+    salutation = interpolateTemplate(dbTemplate.salutation_template || '{{salutation}}', context) || defaultSalutation;
+    body = interpolateTemplate(dbTemplate.body_template || '', context);
+  } else {
+    body = def.generateBody({
+      employee,
+      incident,
+      penaltyAmount,
+      penaltyAmountWords: penaltyWords
+    });
+  }
 
   const ccList = getDefaultCcList(templateType, employee, incident);
 
   return {
-    templateType,
+    templateId: dbTemplate?.id || null,
+    templateName: dbTemplate?.name || def.name,
+    requiresPenalty: Boolean(dbTemplate ? dbTemplate.requires_penalty : String(templateType || '').includes('penalty')),
+    templateType: dbTemplate?.code || templateType,
     referenceNumber: refNum,
-    letterDate: new Date().toISOString().split('T')[0],
-    subject: def.subject,
+    letterDate: letterDateIso,
+    subject,
     salutation,
     bodyText: body,
     penaltyAmount: penaltyAmount ? Number(penaltyAmount) : null,
@@ -323,32 +349,54 @@ function buildInitialLetterData({ templateType, employee, incident, yearSeq = '0
 /**
  * Pre-populate all fields for an official Trainer Appointment Letter
  */
-function buildTrainerAppointmentLetterData({ trainer, incident, trainingTopic, trainingInstructions, targetDate, trainees = [], yearSeq = '001', ccRecipients = [] }) {
+function buildTrainerAppointmentLetterData({ trainer, incident, trainingTopic, trainingInstructions, targetDate, trainees = [], yearSeq = '001', ccRecipients = [], dbTemplate = null }) {
   const currentYear = new Date().getFullYear();
-  const refNum = `JPHRC/TRN/${currentYear}/${yearSeq}`;
+  const prefix = (dbTemplate?.reference_prefix && String(dbTemplate.reference_prefix).trim()) || 'JPHRC/TRN';
+  const refNum = `${prefix}/${currentYear}/${yearSeq}`;
   const def = TEMPLATE_DEFINITIONS.trainer_appointment_letter;
-
-  const body = def.generateBody({
-    trainer,
-    incident,
-    trainingTopic,
-    trainingInstructions,
-    targetDate,
-    trainees
-  });
+  const letterDateIso = new Date().toISOString().split('T')[0];
 
   const trainerName = trainer.name || trainer.full_name || 'Designated Trainer';
-  const salutation = trainerName.toLowerCase().startsWith('dr.')
-    ? 'Dear Doctor,'
-    : `Dear ${trainerName.split(' ')[0] || trainerName},`;
+  const defaultSalutation = computeSalutation(trainerName, 'Dear Trainer,');
+
+  let subject = `Trainer Appointment Letter - Incident ${incident.reference_id}`;
+  let salutation = defaultSalutation;
+  let body = '';
+
+  if (dbTemplate) {
+    const context = buildTemplateContext({
+      trainer,
+      incident,
+      referenceNumber: refNum,
+      letterDate: letterDateIso,
+      trainingTopic,
+      trainingInstructions,
+      targetDate,
+      trainees
+    });
+    subject = interpolateTemplate(dbTemplate.subject_template || subject, context);
+    salutation = interpolateTemplate(dbTemplate.salutation_template || '{{salutation}}', context) || defaultSalutation;
+    body = interpolateTemplate(dbTemplate.body_template || '', context);
+  } else {
+    body = def.generateBody({
+      trainer,
+      incident,
+      trainingTopic,
+      trainingInstructions,
+      targetDate,
+      trainees
+    });
+  }
 
   const ccList = Array.isArray(ccRecipients) ? ccRecipients : [];
 
   return {
-    templateType: 'trainer_appointment_letter',
+    templateId: dbTemplate?.id || null,
+    templateName: dbTemplate?.name || def.name,
+    templateType: dbTemplate?.code || 'trainer_appointment_letter',
     referenceNumber: refNum,
-    letterDate: new Date().toISOString().split('T')[0],
-    subject: `Trainer Appointment Letter - Incident ${incident.reference_id}`,
+    letterDate: letterDateIso,
+    subject,
     salutation,
     bodyText: body,
     penaltyAmount: null,

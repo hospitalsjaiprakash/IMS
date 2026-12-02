@@ -125,7 +125,16 @@ exports.assignTrainer = async (req, res) => {
       return res.status(400).json({ error: 'Trainer and training topic are required.' });
     }
 
-    const incRes = await client.query('SELECT * FROM incidents WHERE id = $1', [id]);
+    const incRes = await client.query(
+      `SELECT i.*,
+              ml.name AS main_location_name,
+              sl.name AS sub_location_name
+       FROM incidents i
+       LEFT JOIN main_locations ml ON ml.id = i.main_location_id
+       LEFT JOIN sub_locations sl ON sl.id = i.sub_location_id
+       WHERE i.id = $1`,
+      [id]
+    );
     if (!incRes.rows.length) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Incident not found.' });
@@ -224,6 +233,17 @@ exports.assignTrainer = async (req, res) => {
       client.query.bind(client)
     );
 
+    // Load live DB Trainer Appointment Letter template if configured (graceful fallback to static defaults)
+    const trainerTplRes = await client.query(
+      `SELECT *
+       FROM letter_templates
+       WHERE (LOWER(TRIM(code)) = 'trainer_appointment_letter' OR category = 'trainer')
+         AND is_active = TRUE
+       ORDER BY (LOWER(TRIM(code)) = 'trainer_appointment_letter') DESC, sort_order ASC, id ASC
+       LIMIT 1`
+    );
+    const dbTrainerTemplate = trainerTplRes.rows[0] || null;
+
     // Generate letter data & verified QR code
     const letterData = buildTrainerAppointmentLetterData({
       trainer: trainerUser,
@@ -233,7 +253,8 @@ exports.assignTrainer = async (req, res) => {
       targetDate,
       trainees: traineesRoster,
       yearSeq: seq,
-      ccRecipients: resolvedCcRecipients
+      ccRecipients: resolvedCcRecipients,
+      dbTemplate: dbTrainerTemplate
     });
 
     const qrCodeUrl = await generateIncidentQrCode(id);
@@ -243,12 +264,13 @@ exports.assignTrainer = async (req, res) => {
       `INSERT INTO incident_letters (
          incident_id, employee_id, recipient_name, recipient_emp_no,
          recipient_department, recipient_designation, recipient_email,
-         template_type, reference_number, letter_date, subject,
+         template_type, template_id, template_name_snapshot,
+         reference_number, letter_date, subject,
          salutation, body_text, cc_recipients, qr_code_url,
          status, drafted_by, drafted_at, approved_by, approved_at,
          dispatched_at, created_at, updated_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_DATE, $10, $11, $12, $13, $14, 'dispatched', $15, NOW(), $15, NOW(), NOW(), NOW(), NOW())
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $16, $17, $9, CURRENT_DATE, $10, $11, $12, $13, $14, 'dispatched', $15, NOW(), $15, NOW(), NOW(), NOW(), NOW())
        RETURNING *`,
       [
         id,
@@ -265,7 +287,9 @@ exports.assignTrainer = async (req, res) => {
         letterData.bodyText,
         JSON.stringify(letterData.ccRecipients),
         qrCodeUrl,
-        req.user.id
+        req.user.id,
+        letterData.templateId,
+        letterData.templateName || 'Trainer Appointment Letter'
       ]
     );
 
@@ -832,7 +856,16 @@ exports.managementCloseTraining = async (req, res) => {
     const { id } = req.params;
     const { closureNotes } = req.body;
 
-    const incRes = await client.query('SELECT * FROM incidents WHERE id = $1', [id]);
+    const incRes = await client.query(
+      `SELECT i.*,
+              ml.name AS main_location_name,
+              sl.name AS sub_location_name
+       FROM incidents i
+       LEFT JOIN main_locations ml ON ml.id = i.main_location_id
+       LEFT JOIN sub_locations sl ON sl.id = i.sub_location_id
+       WHERE i.id = $1`,
+      [id]
+    );
     if (!incRes.rows.length) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Incident not found.' });
