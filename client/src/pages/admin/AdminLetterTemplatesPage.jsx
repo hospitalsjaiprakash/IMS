@@ -684,7 +684,8 @@ export default function AdminLetterTemplatesPage() {
         open={editorOpen}
         onClose={() => !saveMutation.isPending && closeEditor()}
         title={editingTemplate ? `Edit Letter Template — ${editingTemplate.name}` : 'Create New Letter Template'}
-        size="full"
+        size="workspace"
+        bodyClassName="p-0 flex flex-col"
         footer={
           <div className="flex items-center justify-between w-full gap-3 flex-wrap">
             <div className="flex items-center gap-2">
@@ -732,11 +733,11 @@ export default function AdminLetterTemplatesPage() {
           </div>
         }
       >
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* LEFT PANE: Template Editor */}
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+          {/* LEFT PANE: Independently Scrollable Template Editor (5/12 = ~42%) */}
           <form
             onSubmit={handleSave}
-            className={`lg:col-span-6 space-y-4 ${mobilePane === 'preview' ? 'hidden lg:block' : 'block'}`}
+            className={`lg:col-span-5 h-full overflow-y-auto p-5 space-y-4 bg-white lg:border-r lg:border-slate-200 ${mobilePane === 'preview' ? 'hidden lg:block' : 'block'}`}
           >
             {/* Name & Code */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -999,52 +1000,51 @@ export default function AdminLetterTemplatesPage() {
             )}
           </form>
 
-          {/* RIGHT PANE: Live A4 Official Letterhead Preview */}
-          <div className={`lg:col-span-6 space-y-3 ${mobilePane === 'editor' ? 'hidden lg:block' : 'block'}`}>
-            <div className="flex items-center justify-between gap-2 bg-slate-100 border border-slate-200 rounded-xl px-3.5 py-2">
-              <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                <Eye size={14} className="text-indigo-600" />
-                Live A4 Letterhead Preview
-              </span>
-              <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-slate-200 text-[11px] font-semibold">
-                {Object.entries(SAMPLE_PERSONAS).map(([key, p]) => (
-                  <button
-                    type="button"
-                    key={key}
-                    onClick={() => setSamplePersona(key)}
-                    className={`px-2.5 py-1 rounded-md transition-colors ${
-                      samplePersona === key
-                        ? 'bg-indigo-600 text-white shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="rounded-xl overflow-hidden border border-slate-300 shadow-inner">
-              <HospitalLetterhead
-                refNumber={previewData.refNumber}
-                letterDate={previewData.letterDate}
-                recipientName={previewData.persona.employee_name}
-                recipientEmpNo={previewData.persona.employee_id}
-                recipientDepartment={previewData.persona.department}
-                recipientDesignation={previewData.persona.designation}
-                subject={previewData.subject}
-                salutation={previewData.salutation}
-                bodyContent={previewData.body}
-                penaltyAmount={previewData.penaltyAmount}
-                penaltyAmountWords={previewData.penaltyAmountWords}
-                status="approved"
-                draftedByName="IMC Convenor (Sample)"
-                approvedByName="Executive Management (Sample)"
-                approvedAt={previewData.letterDate}
-                ccList={[{ name: 'Human Resources Department', designation: 'For Personal File & Record' }]}
-                maxDeskHeightClass="max-h-[72vh]"
-              />
-            </div>
+          {/* RIGHT PANE: Independently Scrollable True ISO A4 Letterhead Preview (7/12 = ~58%) */}
+          <div className={`lg:col-span-7 h-full min-h-0 flex flex-col ${mobilePane === 'editor' ? 'hidden lg:flex' : 'flex'}`}>
+            <HospitalLetterhead
+              refNumber={previewData.refNumber}
+              letterDate={previewData.letterDate}
+              recipientName={previewData.persona.employee_name}
+              recipientEmpNo={previewData.persona.employee_id}
+              recipientDepartment={previewData.persona.department}
+              recipientDesignation={previewData.persona.designation}
+              subject={previewData.subject}
+              salutation={previewData.salutation}
+              bodyContent={previewData.body}
+              penaltyAmount={previewData.penaltyAmount}
+              penaltyAmountWords={previewData.penaltyAmountWords}
+              status="approved"
+              draftedByName="IMC Convenor (Sample)"
+              approvedByName="Executive Management (Sample)"
+              approvedAt={previewData.letterDate}
+              ccList={[{ name: 'Human Resources Department', designation: 'For Personal File & Record' }]}
+              fillHeight
+              toolbarLeft={
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <Eye size={14} className="text-indigo-600" />
+                    Live Preview
+                  </span>
+                  <div className="flex items-center gap-0.5 bg-white p-0.5 rounded-lg border border-slate-200 text-[11px] font-semibold">
+                    {Object.entries(SAMPLE_PERSONAS).map(([key, p]) => (
+                      <button
+                        type="button"
+                        key={key}
+                        onClick={() => setSamplePersona(key)}
+                        className={`px-2 py-0.5 rounded-md transition-colors ${
+                          samplePersona === key
+                            ? 'bg-indigo-600 text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              }
+            />
           </div>
         </div>
       </Modal>
