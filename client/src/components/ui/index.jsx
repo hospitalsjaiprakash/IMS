@@ -631,6 +631,7 @@ export function StatusBadge({ status, className = '' }) {
 }
 
 export function SeverityBadge({ severity, className = '' }) {
+  if (!severity || severity === 'Pending') return null;
   return (
     <span className={`badge ${getSeverityClass(severity)} ${className}`}>
       {severity}

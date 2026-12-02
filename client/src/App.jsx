@@ -28,6 +28,7 @@ const AdminAnalyticsPage = lazy(() => import('./pages/admin/AdminAnalyticsPage')
 const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersPage'));
 const AdminAttachmentsPage = lazy(() => import('./pages/admin/AdminAttachmentsPage'));
 const AdminCommunicationsPage = lazy(() => import('./pages/admin/AdminCommunicationsPage'));
+const AdminLetterTemplatesPage = lazy(() => import('./pages/admin/AdminLetterTemplatesPage'));
 const AdminSettingsPage = lazy(() => import('./pages/admin/AdminSettingsPage'));
 const AdminAuditPage = lazy(() => import('./pages/admin/AdminAuditPage'));
 const EmployeeDirectory = lazy(() => import('./pages/employees/EmployeeDirectory'));
@@ -204,6 +205,14 @@ export default function App() {
                     element={
                       <ProtectedRoute roles={['system_admin']}>
                         <AdminCommunicationsPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="admin/letter-templates"
+                    element={
+                      <ProtectedRoute roles={['system_admin']}>
+                        <AdminLetterTemplatesPage />
                       </ProtectedRoute>
                     }
                   />

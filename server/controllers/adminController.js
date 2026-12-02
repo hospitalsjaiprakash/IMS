@@ -6,6 +6,7 @@ const { SECRET_CONFIG_KEYS, encryptSecret, assertAllowedOfficePortalUrl } = requ
 const { isPrivilegedRole } = require('../utils/accessControl');
 const { escapeCsvField } = require('../utils/csvSanitizer');
 const { invalidateSystemConfigCache } = require('../utils/systemConfigCache');
+const { listDepartmentGroupsWithStats } = require('../utils/departmentGroups');
 
 const SYSTEM_SETTING_SPECS = {
   hod_reminder_1_days: { type: 'number', default: '5', min: 1, max: 30, label: 'Department Feedback 1st Reminder (Days)' },
@@ -427,6 +428,35 @@ exports.getAuditActions = async (req, res) => {
   }
 };
 
+function formatIstAuditTimestamp(dateVal) {
+  if (!dateVal) return '';
+  const d = dateVal instanceof Date ? dateVal : new Date(dateVal);
+  if (Number.isNaN(d.getTime())) return String(dateVal);
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  }).formatToParts(d);
+  const get = (type) => parts.find((p) => p.type === type)?.value || '';
+  const period = get('dayPeriod').toUpperCase();
+  return `${get('day')}-${get('month')}-${get('year')}, ${get('hour')}:${get('minute')} ${period} IST`;
+}
+
+function formatIstIsoDate(dateVal = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(dateVal);
+  const get = (type) => parts.find((p) => p.type === type)?.value || '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
 exports.getAuditLogs = async (req, res) => {
   try {
     const { page = 1, limit = 50, action, dateFrom, dateTo } = req.query;
@@ -441,7 +471,9 @@ exports.getAuditLogs = async (req, res) => {
     if (dateTo) { where += ` AND al.created_at < ($${idx++}::date + INTERVAL '1 day')`; params.push(dateTo); }
 
     const result = await query(
-      `SELECT al.*, u.full_name, u.employee_id, i.reference_id
+      `SELECT al.id, al.user_id, al.incident_id, al.action, al.details, al.ip_address,
+              (al.created_at AT TIME ZONE 'Asia/Kolkata') AS created_at,
+              u.full_name, u.employee_id, i.reference_id
        FROM audit_logs al
        LEFT JOIN users u ON u.id = al.user_id
        LEFT JOIN incidents i ON i.id = al.incident_id
@@ -480,7 +512,9 @@ exports.exportAuditLogs = async (req, res) => {
     if (dateTo) { where += ` AND al.created_at < ($${idx++}::date + INTERVAL '1 day')`; params.push(dateTo); }
 
     const result = await query(
-      `SELECT al.*, u.full_name, u.employee_id, i.reference_id
+      `SELECT al.id, al.user_id, al.incident_id, al.action, al.details, al.ip_address,
+              (al.created_at AT TIME ZONE 'Asia/Kolkata') AS created_at,
+              u.full_name, u.employee_id, i.reference_id
        FROM audit_logs al
        LEFT JOIN users u ON u.id = al.user_id
        LEFT JOIN incidents i ON i.id = al.incident_id
@@ -491,12 +525,10 @@ exports.exportAuditLogs = async (req, res) => {
 
     const logs = result.rows;
 
-    let csvContent = 'Date,Time,User,Employee ID,Action,Incident Ref,IP Address,Details\n';
+    let csvContent = 'Timestamp (IST),User,Employee ID,Action,Incident Ref,IP Address,Details\n';
     
     logs.forEach(log => {
-      const dateObj = new Date(log.created_at);
-      const date = dateObj.toLocaleDateString();
-      const time = dateObj.toLocaleTimeString();
+      const timestampIst = formatIstAuditTimestamp(log.created_at);
       const user = log.full_name || 'System';
       const empId = log.employee_id || 'N/A';
       const actionStr = log.action || 'UNKNOWN';
@@ -505,8 +537,7 @@ exports.exportAuditLogs = async (req, res) => {
       const details = log.details ? JSON.stringify(log.details) : '';
 
       csvContent += [
-        escapeCsvField(date),
-        escapeCsvField(time),
+        escapeCsvField(timestampIst),
         escapeCsvField(user),
         escapeCsvField(empId),
         escapeCsvField(actionStr),
@@ -517,7 +548,7 @@ exports.exportAuditLogs = async (req, res) => {
     });
 
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="audit_logs_${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="audit_logs_${formatIstIsoDate()}.csv"`);
     res.send(csvContent);
   } catch (error) {
     console.error('Failed to export audit logs:', error);
@@ -824,8 +855,10 @@ exports.getRoleAudit = async (req, res) => {
 
     const [result, countResult] = await Promise.all([
       query(
-        `SELECT ra.*, u.full_name as employee_name, u.employee_id,
-          c.full_name as changed_by_name
+        `SELECT ra.id, ra.previous_role, ra.new_role, ra.changed_by,
+                (ra.created_at AT TIME ZONE 'Asia/Kolkata') AS created_at,
+                u.full_name as employee_name, u.employee_id,
+                c.full_name as changed_by_name
          FROM role_audit ra
          JOIN users u ON u.id = ra.employee_id
          JOIN users c ON c.id = ra.changed_by
@@ -2151,6 +2184,243 @@ exports.getWebhookLogs = async (req, res) => {
   } catch (error) {
     console.error('Error fetching webhook logs:', error);
     res.status(500).json({ error: 'Failed to retrieve webhook logs.' });
+  }
+};
+
+// =============================================
+// DEPARTMENT GROUPS MANAGEMENT (SMART MY TEAM)
+// =============================================
+function sanitizeGroupDepartments(rawDepartments) {
+  if (!Array.isArray(rawDepartments)) return [];
+  const seen = new Set();
+  const clean = [];
+  for (const item of rawDepartments) {
+    const name = typeof item === 'string' ? item.trim() : '';
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      clean.push(name);
+    }
+  }
+  return clean;
+}
+
+exports.getDepartmentGroups = async (req, res) => {
+  try {
+    const data = await listDepartmentGroupsWithStats();
+    res.json({
+      success: true,
+      groups: data.groups,
+      availableDepartments: data.availableDepartments
+    });
+  } catch (error) {
+    console.error('Error fetching department groups:', error);
+    res.status(500).json({ error: 'Failed to fetch department groups.' });
+  }
+};
+
+exports.createDepartmentGroup = async (req, res) => {
+  const client = await getClient();
+  try {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+    const departments = sanitizeGroupDepartments(req.body?.departments);
+
+    if (!name || name.length > 120) {
+      return res.status(400).json({ error: 'Group name is required and must be 120 characters or fewer.' });
+    }
+    if (departments.length === 0) {
+      return res.status(400).json({ error: 'Please select at least one HR department for this group.' });
+    }
+
+    await client.query('BEGIN');
+
+    const dupCheck = await client.query(
+      `SELECT id FROM department_groups WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) LIMIT 1`,
+      [name]
+    );
+    if (dupCheck.rows.length > 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: `A department group named "${name}" already exists.` });
+    }
+
+    const groupRes = await client.query(
+      `INSERT INTO department_groups (name, description, is_active, created_by)
+       VALUES ($1, $2, TRUE, $3)
+       RETURNING id, name, description, is_active, created_at, updated_at`,
+      [name, description || null, req.user.id]
+    );
+    const createdGroup = groupRes.rows[0];
+
+    for (const deptName of departments) {
+      await client.query(
+        `INSERT INTO department_group_members (group_id, department_name)
+         VALUES ($1, $2)
+         ON CONFLICT DO NOTHING`,
+        [createdGroup.id, deptName]
+      );
+    }
+
+    await client.query('COMMIT');
+
+    await auditLog(req.user.id, 'DEPT_GROUP_CREATED', null, {
+      groupId: createdGroup.id,
+      name: createdGroup.name,
+      departments
+    }, req.ip);
+
+    const { groups } = await listDepartmentGroupsWithStats();
+    const hydrated = groups.find((g) => g.id === createdGroup.id) || {
+      ...createdGroup,
+      departments: departments.map((d) => ({ name: d, activeStaffCount: 0 })),
+      departmentNames: departments,
+      totalActiveStaff: 0
+    };
+
+    res.status(201).json({
+      success: true,
+      group: hydrated,
+      message: `Department group "${createdGroup.name}" created with ${departments.length} department(s).`
+    });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (error?.code === '23505') {
+      return res.status(409).json({ error: 'A department group with that name already exists.' });
+    }
+    console.error('Error creating department group:', error);
+    res.status(500).json({ error: 'Failed to create department group.' });
+  } finally {
+    client.release();
+  }
+};
+
+exports.updateDepartmentGroup = async (req, res) => {
+  const client = await getClient();
+  try {
+    const groupId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(groupId) || groupId <= 0) {
+      return res.status(400).json({ error: 'Invalid department group ID.' });
+    }
+
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+    const departments = sanitizeGroupDepartments(req.body?.departments);
+
+    if (!name || name.length > 120) {
+      return res.status(400).json({ error: 'Group name is required and must be 120 characters or fewer.' });
+    }
+    if (departments.length === 0) {
+      return res.status(400).json({ error: 'Please keep at least one HR department in the group (or delete the group to make all departments standalone).' });
+    }
+
+    await client.query('BEGIN');
+
+    const existingRes = await client.query(
+      `SELECT id, name, description FROM department_groups WHERE id = $1`,
+      [groupId]
+    );
+    if (existingRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Department group not found.' });
+    }
+
+    const dupCheck = await client.query(
+      `SELECT id FROM department_groups WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) AND id <> $2 LIMIT 1`,
+      [name, groupId]
+    );
+    if (dupCheck.rows.length > 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: `Another department group named "${name}" already exists.` });
+    }
+
+    const prevMembersRes = await client.query(
+      `SELECT department_name FROM department_group_members WHERE group_id = $1 ORDER BY department_name ASC`,
+      [groupId]
+    );
+    const previousDepartments = prevMembersRes.rows.map((r) => r.department_name);
+
+    await client.query(
+      `UPDATE department_groups
+       SET name = $1, description = $2, updated_at = NOW()
+       WHERE id = $3`,
+      [name, description || null, groupId]
+    );
+
+    await client.query(`DELETE FROM department_group_members WHERE group_id = $1`, [groupId]);
+    for (const deptName of departments) {
+      await client.query(
+        `INSERT INTO department_group_members (group_id, department_name)
+         VALUES ($1, $2)
+         ON CONFLICT DO NOTHING`,
+        [groupId, deptName]
+      );
+    }
+
+    await client.query('COMMIT');
+
+    await auditLog(req.user.id, 'DEPT_GROUP_UPDATED', null, {
+      groupId,
+      previousName: existingRes.rows[0].name,
+      name,
+      previousDepartments,
+      departments
+    }, req.ip);
+
+    const { groups } = await listDepartmentGroupsWithStats();
+    const hydrated = groups.find((g) => g.id === groupId);
+
+    res.json({
+      success: true,
+      group: hydrated,
+      message: `Department group "${name}" updated with ${departments.length} department(s).`
+    });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (error?.code === '23505') {
+      return res.status(409).json({ error: 'Another department group with that name already exists.' });
+    }
+    console.error('Error updating department group:', error);
+    res.status(500).json({ error: 'Failed to update department group.' });
+  } finally {
+    client.release();
+  }
+};
+
+exports.deleteDepartmentGroup = async (req, res) => {
+  try {
+    const groupId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(groupId) || groupId <= 0) {
+      return res.status(400).json({ error: 'Invalid department group ID.' });
+    }
+
+    const existingRes = await query(
+      `SELECT id, name FROM department_groups WHERE id = $1`,
+      [groupId]
+    );
+    if (existingRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Department group not found.' });
+    }
+    const membersRes = await query(
+      `SELECT department_name FROM department_group_members WHERE group_id = $1 ORDER BY department_name ASC`,
+      [groupId]
+    );
+
+    await query(`DELETE FROM department_groups WHERE id = $1`, [groupId]);
+
+    await auditLog(req.user.id, 'DEPT_GROUP_DELETED', null, {
+      groupId,
+      name: existingRes.rows[0].name,
+      departments: membersRes.rows.map((r) => r.department_name)
+    }, req.ip);
+
+    res.json({
+      success: true,
+      message: `Department group "${existingRes.rows[0].name}" deleted. Its departments are now standalone.`
+    });
+  } catch (error) {
+    console.error('Error deleting department group:', error);
+    res.status(500).json({ error: 'Failed to delete department group.' });
   }
 };
 

@@ -209,7 +209,7 @@ describe('Batch 1 High-Impact Workflow Fixes (#1, #3, #4, #5, #6)', () => {
 
     assert.equal(detailRes.body.incident.description, `Updated description ${tag}`);
     assert.equal(detailRes.body.incident.occurred_to, 'Hospital Employee');
-    assert.equal(detailRes.body.incident.severity, 'Pending', 'Reporter edit must not override severity');
+    assert.equal(detailRes.body.incident.severity, null, 'Reporter edit must not override severity before IMC assessment');
 
     // #5: Both category types retained in summary + per-category links
     assert.ok(detailRes.body.incident.incident_type.includes(typeA), 'Summary incident_type should include first type');

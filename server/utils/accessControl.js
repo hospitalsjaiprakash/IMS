@@ -6,6 +6,7 @@
  */
 
 const { query } = require('../config/database');
+const { getExpandedDepartmentsForUser } = require('./departmentGroups');
 
 /**
  * Returns true if user holds a privileged governance or administration role
@@ -131,7 +132,46 @@ async function canUserAccessIncident(user, incidentId) {
     [incident.id, userId, empCode]
   );
 
-  return participantRes.rows.length > 0;
+  if (participantRes.rows.length > 0) {
+    return true;
+  }
+
+  // Active Category Reviewers may also view incidents reported by or involving
+  // active team members within their configured HR Department Group (My Team).
+  const reviewerDept = String(user.department || '').trim();
+  if (reviewerDept) {
+    const { isReviewer } = await getReviewerScope(userId);
+    if (isReviewer) {
+      const { normalizedDepartments } = await getExpandedDepartmentsForUser(reviewerDept);
+      if (normalizedDepartments.length > 0) {
+        const teamIncRes = await query(
+          `SELECT 1
+           FROM incidents i
+           LEFT JOIN users rep_u ON rep_u.id = i.reporter_id
+           LEFT JOIN master_employees rep_m ON LOWER(TRIM(rep_m.employee_id)) = LOWER(TRIM(rep_u.employee_id))
+           WHERE i.id = $1
+             AND (
+               LOWER(TRIM(COALESCE(rep_m.department, rep_u.department, ''))) = ANY($2::text[])
+               OR EXISTS (
+                 SELECT 1
+                 FROM incident_responsible_employees ire
+                 JOIN users ru ON ru.id = ire.employee_id
+                 LEFT JOIN master_employees rm ON LOWER(TRIM(rm.employee_id)) = LOWER(TRIM(ru.employee_id))
+                 WHERE ire.incident_id = i.id
+                   AND LOWER(TRIM(COALESCE(rm.department, ru.department, ''))) = ANY($2::text[])
+               )
+             )
+           LIMIT 1`,
+          [incident.id, normalizedDepartments]
+        );
+        if (teamIncRes.rows.length > 0) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
 }
 
 /**

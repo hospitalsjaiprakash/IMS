@@ -1,22 +1,68 @@
-import { useState, useEffect, useCallback } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   FileText, Save, RefreshCw, ShieldAlert, Sparkles, Eye, User, GraduationCap
 } from 'lucide-react';
 import { Modal, Spinner } from '../ui';
-import { lettersApi } from '../../api';
+import { lettersApi, letterTemplatesApi } from '../../api';
 import { convertNumberToWords, parseProposedOutcomes, formatDate, getApiErrorMessage } from '../../utils/helpers';
 import HospitalLetterhead from './HospitalLetterhead';
 import CcEmployeePicker from './CcEmployeePicker';
 import toast from 'react-hot-toast';
 
-const LETTER_TYPES = [
-  { value: 'warning_letter', label: 'Warning Letter', desc: 'Formal disciplinary notice regarding procedural lapse' },
-  { value: 'warning_penalty_letter', label: 'Warning & Financial Penalty Letter', desc: 'Disciplinary warning with specified monetary deduction' },
-  { value: 'advisory_letter', label: 'Advisory Letter', desc: 'Guidance and protocol adherence counsel' },
-  { value: 'suggestion_letter', label: 'Suggestion Letter', desc: 'Process improvement and best-practice advisory' },
-  { value: 'custom_letter', label: 'Custom Official Communication', desc: 'Tailored executive resolution' },
+const FALLBACK_LETTER_TYPES = [
+  { value: 'warning_letter', label: 'Warning Letter', desc: 'Formal disciplinary notice regarding procedural lapse', mapped_outcomes: ['Issue a Warning Letter'], requires_penalty: false },
+  { value: 'warning_penalty_letter', label: 'Warning & Financial Penalty Letter', desc: 'Disciplinary warning with specified monetary deduction', mapped_outcomes: ['Financial Penalty'], requires_penalty: true },
+  { value: 'advisory_letter', label: 'Advisory Letter', desc: 'Guidance and protocol adherence counsel', mapped_outcomes: ['Issue an Advisory Letter'], requires_penalty: false },
+  { value: 'suggestion_letter', label: 'Suggestion Letter', desc: 'Process improvement and best-practice advisory', mapped_outcomes: ['New Protocol and Process Flow', 'Modifying Protocol and Process Flow'], requires_penalty: false },
+  { value: 'custom_letter', label: 'Custom Official Communication', desc: 'Tailored executive resolution', mapped_outcomes: ['Others'], requires_penalty: false },
 ];
+
+function formatTemplateCode(code) {
+  if (!code) return 'Official Letter';
+  return String(code)
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .trim();
+}
+
+function resolveTemplateForOutcomes(outcomesList, options) {
+  const cleanOutcomes = (Array.isArray(outcomesList) ? outcomesList : [])
+    .map((o) => String(o || '').trim().toLowerCase())
+    .filter(Boolean);
+
+  if (cleanOutcomes.length > 0 && Array.isArray(options) && options.length > 0) {
+    // Prefer exact Admin-configured outcome mapping (prioritizing financial penalty if present)
+    const hasPenaltyOutcome = cleanOutcomes.some((o) => o.includes('penalty') || o.includes('deduction'));
+    if (hasPenaltyOutcome) {
+      const penaltyMatch = options.find((opt) =>
+        (opt.mapped_outcomes || []).some((m) => cleanOutcomes.includes(String(m).trim().toLowerCase())) && opt.requires_penalty
+      );
+      if (penaltyMatch) return penaltyMatch.value;
+    }
+
+    for (const outcome of cleanOutcomes) {
+      const directMatch = options.find((opt) =>
+        (opt.mapped_outcomes || []).some((m) => String(m).trim().toLowerCase() === outcome)
+      );
+      if (directMatch) return directMatch.value;
+    }
+  }
+
+  // Graceful fallback heuristic
+  const outJoined = cleanOutcomes.join(' ');
+  const pickIfAvailable = (code) => options.some((o) => o.value === code) ? code : null;
+  if (outJoined.includes('penalty') || outJoined.includes('deduction')) return pickIfAvailable('warning_penalty_letter') || options[0]?.value || 'warning_penalty_letter';
+  if (outJoined.includes('advisory')) return pickIfAvailable('advisory_letter') || options[0]?.value || 'advisory_letter';
+  if (outJoined.includes('suggestion') || outJoined.includes('protocol')) return pickIfAvailable('suggestion_letter') || options[0]?.value || 'suggestion_letter';
+  if (outJoined.includes('suspension')) return pickIfAvailable('suspension_letter') || options[0]?.value || 'warning_letter';
+  if (outJoined.includes('transfer')) return pickIfAvailable('transfer_letter') || options[0]?.value || 'warning_letter';
+  if (outJoined.includes('demotion')) return pickIfAvailable('demotion_letter') || options[0]?.value || 'warning_letter';
+  if (outJoined.includes('termination')) return pickIfAvailable('termination_letter') || options[0]?.value || 'warning_letter';
+  if (outJoined.includes('disciplinary') || outJoined.includes('conflict') || outJoined.includes('legal')) return pickIfAvailable('disciplinary_committee_letter') || options[0]?.value || 'warning_letter';
+  if (outJoined.includes('warning')) return pickIfAvailable('warning_letter') || options[0]?.value || 'warning_letter';
+  return pickIfAvailable('warning_letter') || options[0]?.value || 'warning_letter';
+}
 
 export default function LetterDraftingModal({
   show,
@@ -31,6 +77,41 @@ export default function LetterDraftingModal({
   const queryClient = useQueryClient();
   const [selectedEmpId, setSelectedEmpId] = useState('');
   const [letterType, setLetterType] = useState('warning_letter');
+
+  const { data: activeTemplatesData } = useQuery({
+    queryKey: ['active-letter-templates', 'employee'],
+    queryFn: () => letterTemplatesApi.getActive({ category: 'employee' }).then((r) => r.data?.templates || []),
+    enabled: Boolean(show),
+    staleTime: 60 * 1000,
+  });
+
+  const templateOptions = useMemo(() => {
+    const baseList = Array.isArray(activeTemplatesData) && activeTemplatesData.length > 0
+      ? activeTemplatesData.map((t) => ({
+          value: t.code,
+          label: t.name,
+          desc: t.description || '',
+          mapped_outcomes: Array.isArray(t.mapped_outcomes) ? t.mapped_outcomes : [],
+          requires_penalty: Boolean(t.requires_penalty),
+        }))
+      : FALLBACK_LETTER_TYPES;
+
+    // Preserve archived/deleted template gracefully when editing an existing draft
+    const existingCode = existingLetter?.letter_type || existingLetter?.template_type;
+    if (existingCode && !baseList.some((o) => o.value === existingCode)) {
+      return [
+        ...baseList,
+        {
+          value: existingCode,
+          label: `${existingLetter.template_name || existingLetter.template_name_snapshot || formatTemplateCode(existingCode)} (Archived)`,
+          desc: 'Template previously archived or removed; existing draft content remains preserved.',
+          mapped_outcomes: [],
+          requires_penalty: Boolean(existingLetter.penalty_amount) || String(existingCode).includes('penalty'),
+        },
+      ];
+    }
+    return baseList;
+  }, [activeTemplatesData, existingLetter]);
   const [refNumber, setRefNumber] = useState('');
   const [letterDate, setLetterDate] = useState(new Date().toISOString().split('T')[0]);
   const [subject, setSubject] = useState('');
@@ -68,9 +149,10 @@ export default function LetterDraftingModal({
         setSalutation(def.salutation || 'Dear Staff,');
         setBodyContent(def.bodyText || def.bodyContent || '');
 
+        const isPenaltyTemplate = Boolean(def.requiresPenalty) || String(type || '').includes('penalty');
         if (def.penaltyAmount !== undefined && def.penaltyAmount !== null && def.penaltyAmount !== '') {
           setPenaltyAmount(String(def.penaltyAmount));
-        } else if (incident?.penalty_amount && (type === 'warning_penalty_letter' || type === 'warning_penalty')) {
+        } else if (incident?.penalty_amount && isPenaltyTemplate) {
           setPenaltyAmount(String(incident.penalty_amount));
         } else {
           setPenaltyAmount('');
@@ -78,9 +160,9 @@ export default function LetterDraftingModal({
 
         if (def.penaltyAmountWords) {
           setPenaltyAmountWords(def.penaltyAmountWords);
-        } else if (incident?.penalty_amount_words && (type === 'warning_penalty_letter' || type === 'warning_penalty')) {
+        } else if (incident?.penalty_amount_words && isPenaltyTemplate) {
           setPenaltyAmountWords(incident.penalty_amount_words);
-        } else if (pAmt) {
+        } else if (pAmt && isPenaltyTemplate) {
           setPenaltyAmountWords(convertNumberToWords(pAmt));
         } else {
           setPenaltyAmountWords('');
@@ -151,11 +233,8 @@ export default function LetterDraftingModal({
         ? targetEmpObj.outcomes
         : parseProposedOutcomes(incident?.proposed_outcome);
 
-      const outJoined = empOutcomes.join(' ').toLowerCase();
-      let defaultType = 'warning_letter';
-      if (outJoined.includes('advisory')) defaultType = 'advisory_letter';
-      else if (outJoined.includes('suggestion')) defaultType = 'suggestion_letter';
-      else if (outJoined.includes('penalty') || outJoined.includes('deduction')) defaultType = 'warning_penalty_letter';
+      const defaultType = resolveTemplateForOutcomes(empOutcomes, templateOptions);
+      const defaultTplObj = templateOptions.find((t) => t.value === defaultType);
 
       setLetterType(defaultType);
       setCcList([]);
@@ -163,7 +242,7 @@ export default function LetterDraftingModal({
       let empPenalty = null;
       if (targetEmpObj.penalty_amount) {
         empPenalty = String(targetEmpObj.penalty_amount);
-      } else if (incident?.penalty_amount && defaultType === 'warning_penalty_letter') {
+      } else if (incident?.penalty_amount && (defaultTplObj?.requires_penalty || defaultType.includes('penalty'))) {
         empPenalty = String(incident.penalty_amount);
       }
 
@@ -202,11 +281,7 @@ export default function LetterDraftingModal({
       const empOutcomes = (Array.isArray(emp.outcomes) && emp.outcomes.length > 0)
         ? emp.outcomes
         : parseProposedOutcomes(incident?.proposed_outcome);
-      const outJoined = empOutcomes.join(' ').toLowerCase();
-      if (outJoined.includes('advisory')) nextType = 'advisory_letter';
-      else if (outJoined.includes('suggestion')) nextType = 'suggestion_letter';
-      else if (outJoined.includes('penalty') || outJoined.includes('deduction')) nextType = 'warning_penalty_letter';
-      else if (outJoined.includes('warning')) nextType = 'warning_letter';
+      nextType = resolveTemplateForOutcomes(empOutcomes, templateOptions);
       setLetterType(nextType);
     }
     loadDefaults(empId, nextType, nextPenalty);
@@ -271,6 +346,10 @@ export default function LetterDraftingModal({
     ? selectedEmployeeObj.outcomes
     : approvedOutcomes;
 
+  // Show penalty box when the selected template requires financial penalty
+  const selectedTemplateObj = templateOptions.find((t) => t.value === letterType);
+  const showPenaltyBox = Boolean(selectedTemplateObj?.requires_penalty || String(letterType || '').includes('penalty'));
+
   const handleSave = async () => {
     if (!selectedEmpId) {
       toast.error('Please select an employee for this letter.');
@@ -305,8 +384,8 @@ export default function LetterDraftingModal({
         subject,
         salutation: salutation.trim() || undefined,
         bodyContent,
-        penaltyAmount: (letterType.includes('penalty') && penaltyAmount) ? parseFloat(penaltyAmount) : null,
-        penaltyAmountWords: (letterType.includes('penalty')) ? penaltyAmountWords : null,
+        penaltyAmount: (showPenaltyBox && penaltyAmount) ? parseFloat(penaltyAmount) : null,
+        penaltyAmountWords: showPenaltyBox ? penaltyAmountWords : null,
         ccList
       });
 
@@ -322,9 +401,6 @@ export default function LetterDraftingModal({
       setIsSaving(false);
     }
   };
-
-  // Only show penalty box if template is a penalty template or user has entered penalty
-  const showPenaltyBox = letterType.includes('penalty');
 
   return (
     <Modal
@@ -403,11 +479,7 @@ export default function LetterDraftingModal({
                   );
                 }
 
-                let targetType = 'warning_letter';
-                if (outLower.includes('advisory')) targetType = 'advisory_letter';
-                else if (outLower.includes('suggestion')) targetType = 'suggestion_letter';
-                else if (outLower.includes('penalty') || outLower.includes('deduction')) targetType = 'warning_penalty_letter';
-
+                const targetType = resolveTemplateForOutcomes([out], templateOptions);
                 const isSelected = letterType === targetType;
 
                 return (
@@ -484,14 +556,14 @@ export default function LetterDraftingModal({
               onChange={(e) => handleTypeChange(e.target.value)}
               className="select w-full text-xs font-semibold text-slate-800"
             >
-              {LETTER_TYPES.map(t => (
+              {templateOptions.map(t => (
                 <option key={t.value} value={t.value}>
                   {t.label}
                 </option>
               ))}
             </select>
             <p className="text-[11px] text-slate-500 mt-1">
-              {LETTER_TYPES.find(t => t.value === letterType)?.desc}
+              {selectedTemplateObj?.desc}
             </p>
           </div>
         </div>

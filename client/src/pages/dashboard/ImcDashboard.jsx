@@ -210,7 +210,9 @@ export default function ImcDashboard() {
                           ? 'bg-purple-400'
                           : inc.severity === 'Major'
                             ? 'bg-amber-400'
-                            : 'bg-green-400'
+                            : inc.severity === 'Minor'
+                              ? 'bg-green-400'
+                              : 'bg-slate-200'
                       }`}
                     />
                     <div className="flex-1 min-w-0">

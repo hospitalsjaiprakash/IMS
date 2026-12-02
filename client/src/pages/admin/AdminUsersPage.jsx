@@ -6,10 +6,11 @@ import { Spinner, Modal, Alert, SeverityBadge, StatusBadge } from '../../compone
 import StaffDirectoryTab from '../../components/admin/StaffDirectoryTab';
 import CommitteeRoleTab from '../../components/admin/CommitteeRoleTab';
 import CategoryMappingTab from '../../components/admin/CategoryMappingTab';
+import DepartmentGroupsTab from '../../components/admin/DepartmentGroupsTab';
 import HrmsSyncTab from '../../components/admin/HrmsSyncTab';
 import EmployeeAutocomplete from '../../components/admin/EmployeeAutocomplete';
 import {
-  Users, Lock, ShieldCheck, Award, Tag, Activity, RefreshCw, CloudDownload,
+  Users, Lock, ShieldCheck, Award, Tag, Layers, Activity, RefreshCw, CloudDownload,
   ArrowLeft, Briefcase, Building, Phone, FileText, UserCheck, AlertCircle, User, Building2
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -310,6 +311,7 @@ export default function AdminUsersPage() {
             { id: 'imc', label: 'IMC Committee', icon: ShieldCheck, activeCls: 'text-indigo-600', minW: 'min-w-[120px]' },
             { id: 'management', label: 'Management', icon: Award, activeCls: 'text-purple-600', minW: 'min-w-[120px]' },
             { id: 'mapping', label: 'Category Mapping', icon: Tag, activeCls: 'text-amber-600', minW: 'min-w-[130px]' },
+            { id: 'dept_groups', label: 'Department Groups', icon: Layers, activeCls: 'text-teal-600', minW: 'min-w-[145px]' },
             { id: 'hrms', label: 'HRMS Sync & API Health', icon: Activity, activeCls: 'text-emerald-700', minW: 'min-w-[150px]' },
           ].map((tab) => {
             const TabIcon = tab.icon;
@@ -415,6 +417,13 @@ export default function AdminUsersPage() {
         <CategoryMappingTab
           masterEmployees={masterEmployees}
           isLoadingMaster={isLoadingMaster}
+          tabSearch={tabSearch}
+          onTabSearchChange={setTabSearch}
+        />
+      )}
+
+      {activeCard === 'dept_groups' && (
+        <DepartmentGroupsTab
           tabSearch={tabSearch}
           onTabSearchChange={setTabSearch}
         />
@@ -540,10 +549,10 @@ function IncidentDetailedTable({ incidents }) {
                 </div>
               </td>
               <td className="py-3 px-6">
-                {inc.severity ? (
+                {inc.severity && inc.severity !== 'Pending' ? (
                   <SeverityBadge severity={inc.severity} />
                 ) : (
-                  <span className="badge badge-gray">Pending</span>
+                  <span className="text-slate-400">—</span>
                 )}
               </td>
               <td className="py-3 px-6">

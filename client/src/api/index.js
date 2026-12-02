@@ -87,7 +87,7 @@ export const pingServer = () =>
 
 // ── Teams ─────────────────────────────────────────
 export const teamsApi = {
-  getHodTeam: () => api.get('/hod/team'),
+  getHodTeam: (params) => api.get('/hod/team', { params }),
   getAssignedDepartments: () => api.get('/hod/assigned-departments'),
 };
 
@@ -179,6 +179,10 @@ export const adminApi = {
   getDepartmentReviewers: (params) => api.get('/admin/department-reviewers', { params }),
   assignDepartmentReviewer: (data) => api.post('/admin/department-reviewers', data),
   removeDepartmentReviewer: (id, params) => api.delete(`/admin/department-reviewers/${id}`, { params }),
+  getDepartmentGroups: () => api.get('/admin/department-groups'),
+  createDepartmentGroup: (data) => api.post('/admin/department-groups', data),
+  updateDepartmentGroup: (id, data) => api.put(`/admin/department-groups/${id}`, data),
+  deleteDepartmentGroup: (id) => api.delete(`/admin/department-groups/${id}`),
   getWebhookLogs: (params) => api.get('/admin/webhooks/logs', { params }),
   createDepartment: (data) => api.post('/admin/departments', data),
   deleteDepartment: (id) => api.delete(`/admin/departments/${id}`),
@@ -214,6 +218,17 @@ export const lettersApi = {
   submitToManagement: (incidentId) => api.post(`/incidents/${incidentId}/letters/submit-to-management`),
   managementDecision: (incidentId, data) => api.post(`/incidents/${incidentId}/letters/management-decision`, data),
   downloadPdf: (incidentId, letterId) => api.get(`/incidents/${incidentId}/letters/${letterId}/pdf`, { responseType: 'blob' }),
+};
+
+// ── Dynamic Letter Templates ──────────────────────
+export const letterTemplatesApi = {
+  getActive: (params) => api.get('/letter-templates/active', { params }),
+  adminList: () => api.get('/admin/letter-templates'),
+  create: (data) => api.post('/admin/letter-templates', data),
+  update: (id, data) => api.put(`/admin/letter-templates/${id}`, data),
+  deactivate: (id) => api.post(`/admin/letter-templates/${id}/deactivate`),
+  restore: (id) => api.post(`/admin/letter-templates/${id}/restore`),
+  remove: (id) => api.delete(`/admin/letter-templates/${id}`),
 };
 
 // ── Trainers ──────────────────────────────────────

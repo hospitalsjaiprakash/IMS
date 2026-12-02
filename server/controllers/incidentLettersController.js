@@ -41,8 +41,18 @@ function normalizeTemplateType(t) {
     'custom_letter': 'custom_letter',
     'counselling': 'training_letter',
     'counselling_letter': 'training_letter',
+    'suspension': 'suspension_letter',
+    'suspension_letter': 'suspension_letter',
+    'transfer': 'transfer_letter',
+    'transfer_letter': 'transfer_letter',
+    'demotion': 'demotion_letter',
+    'demotion_letter': 'demotion_letter',
+    'termination': 'termination_letter',
+    'termination_letter': 'termination_letter',
+    'trainer_appointment': 'trainer_appointment_letter',
+    'trainer_appointment_letter': 'trainer_appointment_letter',
   };
-  return map[str] || (str.endsWith('_letter') ? str : `${str}_letter`);
+  return map[str] || str.replace(/[^a-z0-9_-]/g, '_').slice(0, 80);
 }
 
 // =============================================
@@ -69,6 +79,7 @@ exports.getIncidentLetters = async (req, res) => {
               l.recipient_designation as employee_designation,
               l.reference_number as ref_number,
               l.template_type as letter_type,
+              COALESCE(l.template_name_snapshot, lt.name) as template_name,
               l.body_text as body_content,
               l.cc_recipients as cc_list,
               l.qr_code_url as qr_code_data,
@@ -77,6 +88,7 @@ exports.getIncidentLetters = async (req, res) => {
               u_draft.full_name as drafted_by_name,
               u_app.full_name as approved_by_name
        FROM incident_letters l
+       LEFT JOIN letter_templates lt ON lt.id = l.template_id
        LEFT JOIN users u_draft ON u_draft.id = l.drafted_by
        LEFT JOIN users u_app ON u_app.id = l.approved_by
        LEFT JOIN users u_recip ON u_recip.id::text = l.employee_id::text OR u_recip.id::text = l.recipient_emp_no
@@ -220,8 +232,17 @@ exports.getLetterTemplateDefaults = async (req, res) => {
 
     const templateType = normalizeTemplateType(rawType);
 
-    // Get incident details
-    const incRes = await query('SELECT * FROM incidents WHERE id = $1', [id]);
+    // Get incident details with human-readable location names for {{location}} placeholder
+    const incRes = await query(
+      `SELECT i.*,
+              ml.name AS main_location_name,
+              sl.name AS sub_location_name
+       FROM incidents i
+       LEFT JOIN main_locations ml ON ml.id = i.main_location_id
+       LEFT JOIN sub_locations sl ON sl.id = i.sub_location_id
+       WHERE i.id = $1`,
+      [id]
+    );
     if (!incRes.rows.length) return res.status(404).json({ error: 'Incident not found.' });
     const incident = incRes.rows[0];
 
@@ -274,12 +295,24 @@ exports.getLetterTemplateDefaults = async (req, res) => {
       ? req.query.penaltyAmount
       : (empPenaltyAmount || incident.penalty_amount || null);
 
+    // Load live DB letter template if configured (prefer active row; graceful fallback to static defaults)
+    const tplRes = await query(
+      `SELECT *
+       FROM letter_templates
+       WHERE LOWER(TRIM(code)) = LOWER(TRIM($1))
+       ORDER BY is_active DESC, id ASC
+       LIMIT 1`,
+      [templateType]
+    );
+    const dbTemplate = tplRes.rows[0] || null;
+
     const initialData = buildInitialLetterData({
       templateType,
       employee: emp,
       incident,
       yearSeq: seq,
-      penaltyAmount
+      penaltyAmount,
+      dbTemplate
     });
 
     const qrCodeUrl = await generateIncidentQrCode(id);
@@ -401,12 +434,23 @@ exports.saveLetterDraft = async (req, res) => {
       : null;
     const finalPenaltyWords = penaltyAmountWords || (pAmt ? numberToWords(pAmt) : null);
 
+    // Resolve optional metadata link to letter_templates (frozen snapshot keeps historical letters immutable)
+    const tplLookupRes = await query(
+      `SELECT id, name FROM letter_templates WHERE LOWER(TRIM(code)) = LOWER(TRIM($1)) ORDER BY is_active DESC, id ASC LIMIT 1`,
+      [finalTemplateType]
+    );
+    const matchedTemplateId = tplLookupRes.rows[0]?.id || null;
+    const matchedTemplateName = tplLookupRes.rows[0]?.name || TEMPLATE_DEFINITIONS[finalTemplateType]?.name || null;
+
     let savedLetter = null;
     if (letterId) {
       // Update existing draft (allow clearing department, designation, or email to NULL when explicitly passed)
       const updateRes = await query(
         `UPDATE incident_letters
-         SET template_type = $1, reference_number = $2, letter_date = $3,
+         SET template_type = $1::varchar,
+             template_id = COALESCE($21::integer, template_id),
+             template_name_snapshot = CASE WHEN template_type IS DISTINCT FROM $1::varchar THEN COALESCE($22::varchar, template_name_snapshot) ELSE COALESCE(template_name_snapshot, $22::varchar) END,
+             reference_number = $2, letter_date = $3,
              subject = $4, salutation = $5, body_text = $6, penalty_amount = $7,
              penalty_amount_words = $8, cc_recipients = $9, qr_code_url = $10,
              recipient_name = COALESCE($11, recipient_name),
@@ -437,7 +481,9 @@ exports.saveLetterDraft = async (req, res) => {
           id,
           hasDeptInBody,
           hasDesigInBody,
-          hasEmailInBody
+          hasEmailInBody,
+          matchedTemplateId,
+          matchedTemplateName
         ]
       );
       savedLetter = updateRes.rows[0];
@@ -447,11 +493,12 @@ exports.saveLetterDraft = async (req, res) => {
         `INSERT INTO incident_letters (
            incident_id, employee_id, recipient_name, recipient_emp_no,
            recipient_department, recipient_designation, recipient_email,
-           template_type, reference_number, letter_date, subject,
+           template_type, template_id, template_name_snapshot,
+           reference_number, letter_date, subject,
            salutation, body_text, penalty_amount, penalty_amount_words,
            cc_recipients, qr_code_url, status, drafted_by, drafted_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'drafted', $18, NOW())
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $19, $20, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'drafted', $18, NOW())
          RETURNING *`,
         [
           id,
@@ -471,7 +518,9 @@ exports.saveLetterDraft = async (req, res) => {
           finalPenaltyWords,
           JSON.stringify(finalCcRecipients),
           qrCodeUrl,
-          req.user.id
+          req.user.id,
+          matchedTemplateId,
+          matchedTemplateName
         ]
       );
       savedLetter = insertRes.rows[0];

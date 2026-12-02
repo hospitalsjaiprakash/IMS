@@ -53,7 +53,9 @@ export default function IncidentDetailsCard({ incident, finalReport, feedbacks, 
       <div className="hidden print:block space-y-4 text-sm leading-relaxed mb-6">
         <div className="grid grid-cols-2 gap-4 pt-4 border-t border-slate-200 mt-4">
           <p><strong>Status:</strong> {getStatusLabel(incident.status)}</p>
-          <p><strong>Severity:</strong> {incident.severity || 'Pending'}</p>
+          {incident.severity && incident.severity !== 'Pending' && (
+            <p><strong>Severity:</strong> {incident.severity}</p>
+          )}
           <p><strong>Incident Date &amp; Time:</strong> {formatDate(incident.incident_date)} at {incident.incident_time?.slice(0, 5)}</p>
           <p><strong>Location:</strong> {incident.main_location_name}{incident.sub_location_name ? ` - ${incident.sub_location_name}` : ''}</p>
           <p><strong>Reported By:</strong> {incident.reporter_name}</p>
@@ -186,7 +188,9 @@ export default function IncidentDetailsCard({ incident, finalReport, feedbacks, 
 
           <DetailRow icon={FileText} label="Incident Type" value={incident.incident_type} />
           <DetailRow icon={Users} label="Occurred To" value={incident.occurred_to} />
-          <DetailRow icon={AlertTriangle} label="Severity" value={incident.severity || 'Pending'} />
+          {incident.severity && incident.severity !== 'Pending' && (
+            <DetailRow icon={AlertTriangle} label="Severity" value={incident.severity} />
+          )}
 
           {legacyDepts.length > 0 && (
             <DetailRow

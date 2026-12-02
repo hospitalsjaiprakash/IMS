@@ -73,7 +73,9 @@ const statusBadge = (status) => {
   return `<span style="display:inline-block; background:${bg}; color:#fff; font-size:11px; font-weight:700; padding:3px 10px; border-radius:20px; text-transform:uppercase; letter-spacing:0.5px;">${status.replace(/_/g, ' ')}</span>`;
 };
 
-const incidentCard = (referenceId, type, severity, status) => `
+const incidentCard = (referenceId, type, severity, status) => {
+  const hasSeverity = Boolean(severity && ['Minor', 'Major', 'Grave'].includes(severity));
+  return `
 <div style="background:#f8fafc; border:1px solid #e2e8f0; border-left:4px solid #059669; border-radius:8px; padding:16px 20px; margin:20px 0;">
   <table width="100%" cellpadding="0" cellspacing="0">
     <tr>
@@ -89,14 +91,14 @@ const incidentCard = (referenceId, type, severity, status) => `
       <td colspan="2" style="padding-top:12px; border-top:1px solid #e2e8f0; margin-top:12px;">
         <table width="100%" cellpadding="0" cellspacing="0">
           <tr>
-            <td style="width:50%; padding-top:12px;">
+            <td style="width:${hasSeverity ? '50%' : '100%'}; padding-top:12px;">
               <p style="margin:0; color:#94a3b8; font-size:11px;">Type</p>
               <p style="margin:3px 0 0; color:#1e293b; font-size:13px; font-weight:600;">${type}</p>
             </td>
-            <td style="width:50%; padding-top:12px;">
+            ${hasSeverity ? `<td style="width:50%; padding-top:12px;">
               <p style="margin:0; color:#94a3b8; font-size:11px;">Severity</p>
               <p style="margin:3px 0 0; color:#1e293b; font-size:13px; font-weight:600;">${severity}</p>
-            </td>
+            </td>` : ''}
           </tr>
         </table>
       </td>
@@ -104,6 +106,7 @@ const incidentCard = (referenceId, type, severity, status) => `
   </table>
 </div>
 `;
+};
 
 const actionButton = (text, url = '#') => `
 <a href="${url}" style="display:inline-block; background:linear-gradient(135deg,#059669,#047857); color:#ffffff; text-decoration:none; font-size:14px; font-weight:700; padding:12px 28px; border-radius:8px; margin-top:20px;">${text} →</a>
