@@ -501,12 +501,6 @@ export default function LettersCard({
                     <strong>Subject:</strong> {letter.subject}
                   </div>
 
-                  {letter.penalty_amount && (
-                    <div className="text-[11px] font-semibold text-rose-700 bg-rose-50 px-2 py-1 rounded border border-rose-200">
-                      Monetary Penalty: ₹{Number(letter.penalty_amount).toLocaleString('en-IN')} {letter.penalty_amount_words ? `(${letter.penalty_amount_words})` : ''}
-                    </div>
-                  )}
-
                   <div className="flex items-center justify-between pt-1 border-t border-slate-200 text-xs">
                     <div className="flex items-center gap-3">
                       <button
@@ -603,8 +597,6 @@ export default function LettersCard({
             subject={selectedViewLetter.subject}
             salutation={selectedViewLetter.salutation}
             bodyContent={selectedViewLetter.body_content || selectedViewLetter.body_text}
-            penaltyAmount={selectedViewLetter.penalty_amount}
-            penaltyAmountWords={selectedViewLetter.penalty_amount_words}
             status={selectedViewLetter.status}
             draftedByName={selectedViewLetter.drafted_by_name || 'Incident Management Committee Convenor'}
             approvedByName={selectedViewLetter.approved_by_name}

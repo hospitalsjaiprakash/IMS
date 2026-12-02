@@ -387,8 +387,6 @@ export default function AdminLetterTemplatesPage() {
       subject: interpolatePreview(form.subject_template || form.name || '[Subject Line]', ctx),
       salutation: interpolatePreview(form.salutation_template || '{{salutation}}', ctx) || persona.salutation,
       body: interpolatePreview(form.body_template || 'Start typing your letter template body on the left...', ctx),
-      penaltyAmount: form.requires_penalty && form.category !== 'trainer' ? 1500 : null,
-      penaltyAmountWords: form.requires_penalty && form.category !== 'trainer' ? 'Rupees One Thousand Five Hundred only' : null,
     };
   }, [form, samplePersona]);
 
@@ -833,9 +831,9 @@ export default function AdminLetterTemplatesPage() {
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs font-bold text-slate-800">Requires Financial Penalty Box</p>
+                    <p className="text-xs font-bold text-slate-800">Includes Financial Penalty Fields</p>
                     <p className="text-[11px] text-slate-500">
-                      Automatically displays the INR penalty amount &amp; salary deduction box during drafting.
+                      Shows editable INR penalty amount &amp; Rupee words inputs during IMC drafting to populate {'{{penalty_amount}}'} in the letter text.
                     </p>
                   </div>
                   <button
@@ -1012,8 +1010,6 @@ export default function AdminLetterTemplatesPage() {
               subject={previewData.subject}
               salutation={previewData.salutation}
               bodyContent={previewData.body}
-              penaltyAmount={previewData.penaltyAmount}
-              penaltyAmountWords={previewData.penaltyAmountWords}
               status="approved"
               draftedByName="IMC Convenor (Sample)"
               approvedByName="Executive Management (Sample)"

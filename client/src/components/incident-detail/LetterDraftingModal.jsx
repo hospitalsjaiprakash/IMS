@@ -814,8 +814,6 @@ export default function LetterDraftingModal({
                 <strong>Incident Context:</strong> {incident?.reference_id} • Occurred on {formatDate(incident?.incident_date)}
               </>
             }
-            penaltyAmount={penaltyAmount}
-            penaltyAmountWords={penaltyAmountWords}
             status="draft"
             ccList={ccList}
             qrCodeUrl={qrCodeUrl}

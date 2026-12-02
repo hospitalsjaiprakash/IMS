@@ -26,8 +26,6 @@ export default function HospitalLetterhead({
   salutation = 'Dear Staff,',
   bodyContent,
   contextBanner,
-  penaltyAmount,
-  penaltyAmountWords,
   status = 'draft',
   draftedByName,
   approvedByName,
@@ -92,7 +90,7 @@ export default function HospitalLetterhead({
       return () => ro.disconnect();
     }
     return undefined;
-  }, [bodyContent, subject, salutation, penaltyAmount, normalizedCcList.length, contextBanner]);
+  }, [bodyContent, subject, salutation, normalizedCcList.length, contextBanner]);
 
   const activeScale = zoomMode === '100' ? 1 : fitScale;
   const pageCount = Math.max(1, Math.ceil((sheetHeight - PAGE_BREAK_TOLERANCE_PX) / A4_HEIGHT_PX));
@@ -336,17 +334,6 @@ export default function HospitalLetterhead({
                     </p>
                   ))}
                 </div>
-
-                {penaltyAmount && (
-                  <div className="my-3 bg-[#fff1f2] border-[1.5px] border-[#fecdd3] border-l-4 border-l-[#e11d48] px-[12px] py-[8px] rounded-md text-[9.5pt] text-[#9f1239]">
-                    <div className="font-bold">
-                      Monetary Penalty Ordered: ₹{Number(penaltyAmount).toLocaleString('en-IN')} {penaltyAmountWords ? `(${penaltyAmountWords})` : ''}
-                    </div>
-                    <div className="text-[8pt] text-[#4c0519] mt-0.5">
-                      Recovery shall be processed through Accounts / Payroll as per hospital disciplinary regulations.
-                    </div>
-                  </div>
-                )}
               </div>
 
               <div className="mt-5 pt-2 space-y-3.5">
