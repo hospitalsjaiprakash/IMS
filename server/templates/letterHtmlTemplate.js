@@ -368,7 +368,6 @@ function buildLetterHtml({ letter, incident = {}, approvers = {}, qrCodeDataUrl 
   const safeRecipientDesig = escapeHtml(recipientDesig);
   const safeSubject = escapeHtml(subject);
   const safeSalutation = escapeHtml(salutation);
-  const safePenaltyWords = escapeHtml(letter.penalty_amount_words || '');
   const safeDrafterName = escapeHtml(drafterName);
   const safeApproverName = escapeHtml(approverName);
   const safeApprovedAtStr = escapeHtml(approvedAtStr);
@@ -507,18 +506,6 @@ function buildLetterHtml({ letter, incident = {}, approvers = {}, qrCodeDataUrl 
       margin-bottom: 8px;
     }
 
-    /* Monetary Penalty Highlight Box (if penalty letter) */
-    .penalty-box {
-      margin: 12px 0;
-      background: #fff1f2;
-      border: 1.5px solid #fecdd3;
-      border-left: 4px solid #e11d48;
-      padding: 8px 12px;
-      border-radius: 6px;
-      font-size: 9.5pt;
-      color: #9f1239;
-    }
-
     /* Wrap sign-off and CC to keep them together where possible */
     .signoff-and-cc-block {
       page-break-inside: avoid;
@@ -649,16 +636,6 @@ function buildLetterHtml({ letter, incident = {}, approvers = {}, qrCodeDataUrl 
     <div class="content-paragraphs">
       ${paragraphs}
     </div>
-
-    ${letter.penalty_amount ? `
-      <div class="penalty-box">
-        <strong>Monetary Penalty Ordered:</strong> ₹${escapeHtml(Number(letter.penalty_amount).toLocaleString('en-IN'))} 
-        ${safePenaltyWords ? `(${safePenaltyWords})` : ''}
-        <div style="font-size: 8pt; margin-top: 2px; color: #4c0519;">
-          Recovery shall be processed through Accounts / Payroll as per hospital disciplinary regulations.
-        </div>
-      </div>
-    ` : ''}
 
     <!-- Closing Signature Block & CC Block (Kept together) -->
     <div class="signoff-and-cc-block">

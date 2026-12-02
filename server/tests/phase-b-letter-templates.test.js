@@ -8,6 +8,7 @@ process.env.EMAIL_SAFE_MODE = 'mock';
 
 const { app } = require('../index');
 const { query, pool } = require('../config/database');
+const { buildLetterHtml } = require('../templates/letterHtmlTemplate');
 
 function signTestJwt(user) {
   return jwt.sign(
@@ -332,6 +333,19 @@ describe('Phase B Enhancement (#3 Dynamic Letter Templates Management & Immutabi
     assert.ok(historicalLetter.body_text.includes('ORIGINAL V1 BODY'));
     assert.ok(!historicalLetter.body_text.includes('REWRITTEN V2'));
     assert.equal(historicalLetter.template_name, tplNameV1, 'Historical template_name_snapshot must never mutate');
+
+    // Verify rendered PDF HTML preserves interpolated penalty prose without rendering any crimson penalty callout box
+    const renderedHtml = buildLetterHtml({
+      letter: historicalLetter,
+      incident: { reference_id: refId },
+      approvers: { draftedByName: 'IMC Lead', approvedByName: 'Executive Management' },
+      qrCodeDataUrl: '',
+      isDraft: false
+    });
+    assert.ok(renderedHtml.includes('₹1,500/-'), 'Rendered letter HTML must include interpolated penalty prose');
+    assert.ok(!renderedHtml.includes('penalty-box'), 'Rendered letter HTML must not include .penalty-box');
+    assert.ok(!renderedHtml.includes('Monetary Penalty Ordered'), 'Rendered letter HTML must not include Monetary Penalty Ordered callout');
+    assert.ok(!renderedHtml.includes('Recovery shall be processed through Accounts / Payroll'), 'Rendered letter HTML must not include removed Accounts/Payroll boilerplate');
 
     // New defaults request picks up the V2 wording cleanly
     const defV2Res = await request(app)
