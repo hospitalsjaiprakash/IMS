@@ -393,7 +393,7 @@ exports.assignUserRole = async (req, res) => {
 
     // Immediately invalidate existing JWTs when privileged access is actually downgraded/revoked
     const isRoleDowngrade =
-      (user.is_system_admin && targetRole === 'employee') ||
+      ((user.is_system_admin || user.is_imc_member || user.is_imc_lead || user.is_management_member) && targetRole === 'employee') ||
       (user.is_imc_lead && targetRole === 'imc') ||
       (targetRole === 'employee' && ['system_admin', 'imc', 'head_management'].includes(prevRole));
     if (isRoleDowngrade) {

@@ -1197,6 +1197,7 @@ exports.getIncident = async (req, res) => {
     );
 
     const visibleEvents = filterIncidentEventsForUser(req.user, eventsRes.rows);
+    const isActiveEmployeeView = req.user.role === 'employee';
 
     res.json({
       incident: {
@@ -1204,9 +1205,9 @@ exports.getIncident = async (req, res) => {
         departments: depts.rows,
         categories: cats.rows,
         incident_categories: cats.rows.map(c => c.name),
-        is_target_hod: isTargetHod,
-        is_target_reviewer: isTargetHod,
-        userAssignedCategoryIds: userAssignedCats.map(c => c.id),
+        is_target_hod: isActiveEmployeeView && isTargetHod,
+        is_target_reviewer: isActiveEmployeeView && isTargetHod,
+        userAssignedCategoryIds: isActiveEmployeeView ? userAssignedCats.map(c => c.id) : [],
         all_hod_feedback_submitted: allHodFeedbackSubmitted,
         pending_hod_departments: pendingHodDepartments,
         pending_review_categories: pendingCats,

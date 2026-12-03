@@ -15,7 +15,6 @@ export default function TrainingProgressCard({
   incident,
   trainers = [],
   user,
-  isManagement,
   onOpenAssignModal,
   onOpenReportModal,
   onRefetch
@@ -32,8 +31,14 @@ export default function TrainingProgressCard({
   const [selectedLetterAssignment, setSelectedLetterAssignment] = useState(null);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
 
-  const isImcLead = Boolean(user?.is_imc_lead || user?.isImcLead || user?.is_system_admin || user?.role === 'system_admin');
-  const isMgmtUser = Boolean(isManagement || user?.role === 'head_management' || user?.role === 'system_admin');
+  const isImcLead = Boolean(
+    (user?.role === 'imc' && (user?.is_imc_lead || user?.isImcLead)) ||
+    user?.role === 'system_admin'
+  );
+  const isMgmtUser = Boolean(
+    user?.role === 'head_management' ||
+    user?.role === 'system_admin'
+  );
 
   const activeAssignment = trainers[trainers.length - 1]; // Latest assignment
   const isPendingAssignment = incident?.status === 'pending_trainer_assignment';
@@ -49,10 +54,11 @@ export default function TrainingProgressCard({
   );
 
   // Can user submit training report? (Assigned trainer, or IMC lead / Admin on behalf)
+  const userEmpCode = user?.employeeId || user?.employee_id;
   const isAssignedTrainer = Boolean(
     activeAssignment && (
       activeAssignment.trainer_id === user?.id ||
-      activeAssignment.trainer_code === user?.employee_id
+      (userEmpCode && activeAssignment.trainer_code === userEmpCode)
     )
   );
   const canSubmitReport = (isAssignedTrainer || isImcLead) && isInProgress;

@@ -32,7 +32,7 @@ export default function IncidentActions({
   const isEmployeeReporter =
     canEditIncident !== undefined
       ? Boolean(canEditIncident)
-      : Boolean(user?.id === incident.reporter_id && ['submitted', 'with_hod'].includes(incident.status));
+      : Boolean(user?.role === 'employee' && user?.id === incident.reporter_id && ['submitted', 'with_hod'].includes(incident.status));
   const showEscalateButton = Boolean(canEscalate && user?.role === 'imc' && (user?.is_imc_lead || user?.isImcLead));
 
   if (

@@ -99,6 +99,23 @@ const verifyJwtAndLoadActiveUser = async (token) => {
     }
   }
 
+  // Project privileged flags strictly to the user's ACTIVE role view so switching to Staff View
+  // (role = 'employee') or between privileged views never leaks inactive role permissions.
+  // Raw permanent DB entitlements remain accessible on `userRow.entitlements` (and /auth/me,
+  // /auth/switch-role, /auth/leave-role query PostgreSQL directly for the Role Switcher).
+  const activeRole = userRow.role === 'hod' ? 'employee' : userRow.role;
+  userRow.entitlements = {
+    is_imc_lead: Boolean(userRow.is_imc_lead),
+    is_imc_member: Boolean(userRow.is_imc_member),
+    is_management_member: Boolean(userRow.is_management_member),
+    is_system_admin: Boolean(userRow.is_system_admin)
+  };
+  userRow.role = activeRole;
+  userRow.is_imc_lead = activeRole === 'imc' && Boolean(userRow.is_imc_lead);
+  userRow.is_imc_member = activeRole === 'imc';
+  userRow.is_management_member = activeRole === 'head_management';
+  userRow.is_system_admin = activeRole === 'system_admin';
+
   return userRow;
 };
 
@@ -141,13 +158,7 @@ const authorize = (...roles) => {
     }
 
     const userRole = req.user.role;
-    const isAllowed = roles.some(role => {
-      if (role === userRole) return true;
-      if (role === 'imc' && (req.user.is_imc_member || req.user.is_imc_lead || userRole === 'imc')) return true;
-      if (role === 'system_admin' && (req.user.is_system_admin || userRole === 'system_admin')) return true;
-      if (role === 'head_management' && (req.user.is_management_member || userRole === 'head_management')) return true;
-      return false;
-    });
+    const isAllowed = roles.includes(userRole);
 
     if (!isAllowed) {
       return res.status(403).json({ error: 'Access denied. Insufficient permissions.' });

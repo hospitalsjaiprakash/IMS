@@ -4,18 +4,7 @@ import { formatDate } from '../../utils/helpers';
 import logo from '../../assets/logo.webp';
 
 export default function IncidentHeader({ incident, actions, user }) {
-  const canPrintPdf = Boolean(
-    user?.role === 'imc' ||
-    user?.is_imc_member ||
-    user?.isImcMember ||
-    user?.is_imc_lead ||
-    user?.isImcLead ||
-    user?.role === 'head_management' ||
-    user?.is_management_member ||
-    user?.isManagementMember ||
-    user?.role === 'system_admin' ||
-    user?.is_system_admin
-  );
+  const canPrintPdf = ['imc', 'head_management', 'system_admin'].includes(user?.role);
 
   return (
     <>

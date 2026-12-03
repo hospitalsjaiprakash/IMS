@@ -226,7 +226,7 @@ export default function AppLayout() {
               <span>Switch to System Admin</span>
             </button>
           )}
-          {user?.isImcMember && user?.role !== 'imc' && (
+          {(user?.isImcMember || user?.isImcLead) && user?.role !== 'imc' && (
             <button
               type="button"
               onClick={() => openSwitchRole('imc')}
