@@ -6,22 +6,26 @@ import { employeeApi } from '../../api';
 /**
  * Shared display formatter for CC entries across picker chips, letterhead preview,
  * and trainer appointment modal.
- * New directory-backed entries render strictly as: "Full Name — Complete Designation".
- * Preserves safe display for legacy historical { label, role } entries.
+ * Directory-backed entries render as: "Full Name — Complete Designation (Department)".
+ * Cleanly omits empty fields without stray punctuation and preserves safe display
+ * for legacy historical { label, role } entries.
  */
 export function formatCcDisplay(cc) {
   if (!cc) return '';
   if (typeof cc === 'string') return cc.trim();
   const name = String(cc.name || cc.full_name || '').trim();
   const designation = String(cc.designation || '').trim();
+  const department = String(cc.department || cc.department_name || '').trim();
   if (name) {
-    return designation ? `${name} — ${designation}` : name;
+    const base = designation ? `${name} — ${designation}` : name;
+    return department ? `${base} (${department})` : base;
   }
   const label = String(cc.label || '').trim();
   if (!label) return '';
-  if (designation) return `${label} — ${designation}`;
+  const base = designation ? `${label} — ${designation}` : label;
+  if (department) return `${base} (${department})`;
   const role = String(cc.role || '').trim();
-  return role ? `${label} (${role})` : label;
+  return role ? `${base} (${role})` : base;
 }
 
 function getCcIdentityKey(cc) {
@@ -117,6 +121,7 @@ export default function CcEmployeePicker({
   const handleSelect = (emp) => {
     const fullName = String(emp.full_name || emp.name || '').trim();
     const designation = String(emp.designation || '').trim();
+    const department = String(emp.department || emp.department_name || '').trim();
     const empCode = String(emp.employee_id || emp.emp_id || '').trim();
     const userId = emp.is_registered ? emp.id : null;
 
@@ -127,8 +132,9 @@ export default function CcEmployeePicker({
       name: fullName,
       full_name: fullName,
       designation,
+      department,
       email: emp.email || null,
-      label: designation ? `${fullName} — ${designation}` : fullName,
+      label: formatCcDisplay({ name: fullName, designation, department }),
     };
 
     const nextKey = getCcIdentityKey(ccEntry);
@@ -204,7 +210,7 @@ export default function CcEmployeePicker({
         </div>
       ) : (
         <p className="text-[11px] text-slate-500 italic">
-          No CC recipients selected. Search hospital employees below to add staff (displayed on letter with complete designation).
+          No CC recipients selected. Search hospital employees below to add staff (displayed on letter with designation and department).
         </p>
       )}
 

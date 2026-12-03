@@ -220,17 +220,6 @@ export const lettersApi = {
   downloadPdf: (incidentId, letterId) => api.get(`/incidents/${incidentId}/letters/${letterId}/pdf`, { responseType: 'blob' }),
 };
 
-// ── Dynamic Letter Templates ──────────────────────
-export const letterTemplatesApi = {
-  getActive: (params) => api.get('/letter-templates/active', { params }),
-  adminList: () => api.get('/admin/letter-templates'),
-  create: (data) => api.post('/admin/letter-templates', data),
-  update: (id, data) => api.put(`/admin/letter-templates/${id}`, data),
-  deactivate: (id) => api.post(`/admin/letter-templates/${id}/deactivate`),
-  restore: (id) => api.post(`/admin/letter-templates/${id}/restore`),
-  remove: (id) => api.delete(`/admin/letter-templates/${id}`),
-};
-
 // ── Trainers ──────────────────────────────────────
 export const trainersApi = {
   getMyAssignments: () => api.get('/incidents/trainers/my-assignments'),

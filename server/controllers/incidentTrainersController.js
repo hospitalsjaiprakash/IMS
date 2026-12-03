@@ -3,7 +3,7 @@ const { auditLog } = require('../middleware/auth');
 const { createNotification } = require('../utils/notifications');
 const { sendEmail } = require('../utils/emailService');
 const { generateIncidentQrCode, getIncidentUrl } = require('../utils/qrCodeService');
-const { buildTrainerAppointmentLetterData, formatDate, resolveCcRecipients } = require('../utils/letterTemplates');
+const { formatDate, resolveCcRecipients } = require('../utils/letterTemplates');
 const { recordEvent, linkAttachmentsToEvent, getNextRoundNo } = require('../utils/incidentEvents');
 const { generateLetterPdf } = require('../services/pdfService');
 const { buildEmailDispatchNoticeHtml } = require('../templates/letterHtmlTemplate');
@@ -112,17 +112,23 @@ exports.assignTrainer = async (req, res) => {
     await client.query('BEGIN');
     const { id } = req.params;
     const trainerIdInput = req.body.trainerId || req.body.trainer_id;
-    const trainingTopic = req.body.trainingTopic || req.body.topic;
-    const trainingInstructions = req.body.trainingInstructions || req.body.instructions;
-    const targetDate = req.body.targetDate || req.body.targetCompletionDate;
+    const trainingTopic = String(req.body.trainingTopic || req.body.topic || '').trim();
+    const trainingInstructions = req.body.trainingInstructions || req.body.instructions || null;
+    const targetDate = req.body.targetDate || req.body.targetCompletionDate || null;
+    const manualSubject = String(req.body.letterSubject || req.body.subject || '').trim();
+    const manualBody = String(req.body.letterBody || req.body.bodyText || req.body.bodyContent || '').trim();
+    const manualRefNumber = String(req.body.referenceNumber || req.body.refNumber || '').trim();
+    const manualLetterDate = String(req.body.letterDate || '').trim() || new Date().toISOString().split('T')[0];
     let traineeEmployeeId = req.body.traineeEmployeeId || req.body.traineeId || req.body.employee_id;
     let traineeName = req.body.traineeName;
     let traineeDepartment = req.body.traineeDepartment;
     let traineeDesignation = req.body.traineeDesignation;
 
-    if (!trainerIdInput || !trainingTopic) {
+    if (!trainerIdInput || !trainingTopic || !manualSubject || !manualBody) {
       await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Trainer and training topic are required.' });
+      return res.status(400).json({
+        error: 'Trainer, training topic, appointment letter subject, and appointment letter body are required.'
+      });
     }
 
     const incRes = await client.query(
@@ -233,29 +239,22 @@ exports.assignTrainer = async (req, res) => {
       client.query.bind(client)
     );
 
-    // Load live DB Trainer Appointment Letter template if configured (graceful fallback to static defaults)
-    const trainerTplRes = await client.query(
-      `SELECT *
-       FROM letter_templates
-       WHERE (LOWER(TRIM(code)) = 'trainer_appointment_letter' OR category = 'trainer')
-         AND is_active = TRUE
-       ORDER BY (LOWER(TRIM(code)) = 'trainer_appointment_letter') DESC, sort_order ASC, id ASC
-       LIMIT 1`
-    );
-    const dbTrainerTemplate = trainerTplRes.rows[0] || null;
-
-    // Generate letter data & verified QR code
-    const letterData = buildTrainerAppointmentLetterData({
-      trainer: trainerUser,
-      incident,
-      trainingTopic,
-      trainingInstructions,
-      targetDate,
-      trainees: traineesRoster,
-      yearSeq: seq,
+    // Build manual Trainer Appointment Letter data (no predefined templates; salutation written inside body)
+    const letterData = {
+      referenceNumber: manualRefNumber || `JPHRC/TRN/${currentYear}/${seq}`,
+      letterDate: manualLetterDate,
+      recipientName: trainerUser.full_name || 'Designated Trainer',
+      recipientEmpNo: trainerUser.employee_id || '',
+      recipientDepartment: trainerUser.department || 'Clinical Services',
+      recipientDesignation: trainerUser.designation || 'Specialist / Trainer',
+      recipientEmail: trainerUser.email || null,
+      subject: manualSubject,
+      salutation: null,
+      bodyText: manualBody,
       ccRecipients: resolvedCcRecipients,
-      dbTemplate: dbTrainerTemplate
-    });
+      templateId: null,
+      templateName: 'Trainer Appointment Letter'
+    };
 
     const qrCodeUrl = await generateIncidentQrCode(id);
 
@@ -270,7 +269,7 @@ exports.assignTrainer = async (req, res) => {
          status, drafted_by, drafted_at, approved_by, approved_at,
          dispatched_at, created_at, updated_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $16, $17, $9, CURRENT_DATE, $10, $11, $12, $13, $14, 'dispatched', $15, NOW(), $15, NOW(), NOW(), NOW(), NOW())
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $16, $17, $9, $18::date, $10, $11, $12, $13, $14, 'dispatched', $15, NOW(), $15, NOW(), NOW(), NOW(), NOW())
        RETURNING *`,
       [
         id,
@@ -289,7 +288,8 @@ exports.assignTrainer = async (req, res) => {
         qrCodeUrl,
         req.user.id,
         letterData.templateId,
-        letterData.templateName || 'Trainer Appointment Letter'
+        letterData.templateName,
+        letterData.letterDate
       ]
     );
 

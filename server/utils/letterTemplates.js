@@ -26,22 +26,26 @@ function getDefaultCcList() {
 
 /**
  * Consistent display formatter for CC entries on previews, PDFs, and email notifications.
- * New directory-backed entries render strictly as: "Full Name — Complete Designation".
- * Preserves safe rendering for historical/legacy { label, role } entries.
+ * Directory-backed entries render as: "Full Name — Complete Designation (Department)".
+ * Cleanly omits missing designation/department parts without stray punctuation and
+ * preserves safe rendering for legacy { label, role } entries.
  */
 function formatCcEntryDisplay(cc) {
   if (!cc) return '';
   if (typeof cc === 'string') return cc.trim();
   const name = String(cc.name || cc.full_name || '').trim();
   const designation = String(cc.designation || '').trim();
+  const department = String(cc.department || '').trim();
   if (name) {
-    return designation ? `${name} — ${designation}` : name;
+    const base = designation ? `${name} — ${designation}` : name;
+    return department ? `${base} (${department})` : base;
   }
   const label = String(cc.label || '').trim();
   if (!label) return '';
-  if (designation) return `${label} — ${designation}`;
+  const base = designation ? `${label} — ${designation}` : label;
+  if (department) return `${base} (${department})`;
   const role = String(cc.role || '').trim();
-  return role ? `${label} (${role})` : label;
+  return role ? `${base} (${role})` : base;
 }
 
 /**
@@ -99,6 +103,7 @@ async function resolveCcRecipients(rawCcList, dbQuery) {
          COALESCE(u.employee_id, m.employee_id) AS employee_id,
          COALESCE(u.full_name, m.name) AS full_name,
          COALESCE(NULLIF(TRIM(u.designation), ''), NULLIF(TRIM(m.designation), ''), '') AS designation,
+         COALESCE(NULLIF(TRIM(u.department), ''), NULLIF(TRIM(m.department), ''), '') AS department,
          COALESCE(NULLIF(TRIM(u.email), ''), NULLIF(TRIM(m.email), '')) AS email
        FROM master_employees m
        FULL OUTER JOIN users u ON u.employee_id = m.employee_id
@@ -121,6 +126,7 @@ async function resolveCcRecipients(rawCcList, dbQuery) {
 
     const fullName = String(row.full_name || '').trim();
     const designation = String(row.designation || '').trim();
+    const department = String(row.department || '').trim();
     resolved.push({
       user_id: row.user_id || null,
       id: row.user_id || row.master_id || null,
@@ -128,8 +134,9 @@ async function resolveCcRecipients(rawCcList, dbQuery) {
       name: fullName,
       full_name: fullName,
       designation,
+      department,
       email: row.email || null,
-      label: designation ? `${fullName} — ${designation}` : fullName
+      label: formatCcEntryDisplay({ name: fullName, designation, department })
     });
   }
 

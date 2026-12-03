@@ -332,9 +332,8 @@ function buildLetterHtml({ letter, incident = {}, approvers = {}, qrCodeDataUrl 
   const recipientDept = letter.recipient_department || letter.employee_department || 'Hospital Personnel';
   const recipientDesig = letter.recipient_designation || letter.employee_designation || '';
   const subject = letter.subject || 'Official Hospital Directive';
-  let salutation = letter.salutation || 'Dear Staff,';
-  // Ensure single comma at end of salutation
-  salutation = salutation.replace(/,+$/, '') + ',';
+  const trimmedSalutation = String(letter.salutation || '').trim();
+  const salutation = trimmedSalutation ? `${trimmedSalutation.replace(/,+$/, '')},` : '';
 
   // Format body text with paragraphs (escape HTML FIRST, then convert line breaks)
   const rawBody = letter.body_text || letter.body_content || '';
@@ -631,7 +630,7 @@ function buildLetterHtml({ letter, incident = {}, approvers = {}, qrCodeDataUrl 
 
     <div class="subject-line">Subject: ${safeSubject}</div>
 
-    <div class="salutation">${safeSalutation}</div>
+    ${safeSalutation ? `<div class="salutation">${safeSalutation}</div>` : ''}
 
     <div class="content-paragraphs">
       ${paragraphs}

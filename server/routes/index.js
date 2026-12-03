@@ -11,7 +11,6 @@ const notificationRoutes = require('./notificationRoutes');
 const masterEmployeesRoutes = require('./masterEmployeesRoutes');
 const knowledgeBaseRoutes = require('./knowledgeBaseRoutes');
 const trainingRoutes = require('./trainingRoutes');
-const letterTemplateRoutes = require('./letterTemplateRoutes');
 const commonRoutes = require('./commonRoutes');
 
 // Mount domain routes
@@ -22,7 +21,6 @@ router.use('/notifications', notificationRoutes);
 router.use('/master-employees', masterEmployeesRoutes);
 router.use('/knowledge-base', knowledgeBaseRoutes);
 router.use('/training', trainingRoutes);
-router.use('/letter-templates', letterTemplateRoutes);
 router.use('/webhooks', require('./webhookRoutes'));
 
 // Role workflows (/hod, /imc, /management), employee search/directory, locations & common utilities

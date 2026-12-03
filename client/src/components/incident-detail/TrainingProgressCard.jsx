@@ -701,7 +701,9 @@ export default function TrainingProgressCard({
 
               {/* Salutation & Body */}
               <div className="text-xs space-y-3 leading-relaxed">
-                <p className="font-semibold">{letterTarget.letter_salutation || 'Dear Doctor / Staff Member,'}</p>
+                {letterTarget.letter_salutation && String(letterTarget.letter_salutation).trim() ? (
+                  <p className="font-semibold">{letterTarget.letter_salutation}</p>
+                ) : null}
                 <div className="whitespace-pre-wrap font-normal text-slate-700">
                   {letterTarget.letter_body_text || letterTarget.training_instructions}
                 </div>

@@ -3,7 +3,7 @@ const { auditLog } = require('../middleware/auth');
 const { createNotification } = require('../utils/notifications');
 const { sendEmail } = require('../utils/emailService');
 const { generateIncidentQrCode, getIncidentUrl } = require('../utils/qrCodeService');
-const { buildInitialLetterData, TEMPLATE_DEFINITIONS, formatDate, resolveCcRecipients, formatCcEntryDisplay } = require('../utils/letterTemplates');
+const { formatDate, resolveCcRecipients, formatCcEntryDisplay } = require('../utils/letterTemplates');
 const { numberToWords } = require('../utils/numberToWords');
 const { recordEvent, recordLetterVersion, getNextRoundNo } = require('../utils/incidentEvents');
 const { generateLetterPdf } = require('../services/pdfService');
@@ -20,9 +20,11 @@ const {
  * Helper to normalize template keys between frontend and database check constraints
  */
 function normalizeTemplateType(t) {
-  if (!t) return 'warning_letter';
+  if (!t) return 'manual_letter';
   const str = String(t).toLowerCase().trim();
   const map = {
+    'manual': 'manual_letter',
+    'manual_letter': 'manual_letter',
     'warning': 'warning_letter',
     'warning_letter': 'warning_letter',
     'advisory': 'advisory_letter',
@@ -215,7 +217,7 @@ exports.getLetterPdf = async (req, res) => {
 };
 
 // =============================================
-// GET DEFAULT TEMPLATE PRE-FILL DATA
+// GET LETTER METADATA DEFAULTS (NO PREFILLED SUBJECT/BODY/SALUTATION)
 // =============================================
 exports.getLetterTemplateDefaults = async (req, res) => {
   try {
@@ -224,27 +226,17 @@ exports.getLetterTemplateDefaults = async (req, res) => {
     }
     const { id } = req.params;
     const employeeId = req.query.employeeId;
-    const rawType = req.query.templateType || req.query.letterType;
+    const rawType = req.query.templateType || req.query.letterType || '';
+    const isTrainerCategory =
+      String(req.query.category || '').toLowerCase().trim() === 'trainer' ||
+      String(rawType).toLowerCase().includes('trainer');
 
-    if (!employeeId || !rawType) {
-      return res.status(400).json({ error: 'employeeId and templateType (or letterType) are required.' });
+    if (!employeeId) {
+      return res.status(400).json({ error: 'employeeId is required.' });
     }
 
-    const templateType = normalizeTemplateType(rawType);
-
-    // Get incident details with human-readable location names for {{location}} placeholder
-    const incRes = await query(
-      `SELECT i.*,
-              ml.name AS main_location_name,
-              sl.name AS sub_location_name
-       FROM incidents i
-       LEFT JOIN main_locations ml ON ml.id = i.main_location_id
-       LEFT JOIN sub_locations sl ON sl.id = i.sub_location_id
-       WHERE i.id = $1`,
-      [id]
-    );
+    const incRes = await query('SELECT id, reference_id FROM incidents WHERE id = $1', [id]);
     if (!incRes.rows.length) return res.status(404).json({ error: 'Incident not found.' });
-    const incident = incRes.rows[0];
 
     // Find employee in master_employees or users
     let emp = null;
@@ -266,66 +258,51 @@ exports.getLetterTemplateDefaults = async (req, res) => {
       return res.status(404).json({ error: 'Employee not found.' });
     }
 
-    // Calculate sequential letter number for current year
+    // Calculate sequential reference number for current year
     const currentYear = new Date().getFullYear();
-    const countRes = await query(
-      `SELECT COUNT(*) FROM incident_letters WHERE EXTRACT(YEAR FROM letter_date) = $1`,
-      [currentYear]
-    );
+    const countRes = isTrainerCategory
+      ? await query(
+          `SELECT COUNT(*) FROM incident_letters WHERE template_type LIKE '%trainer%' AND EXTRACT(YEAR FROM letter_date) = $1`,
+          [currentYear]
+        )
+      : await query(
+          `SELECT COUNT(*) FROM incident_letters WHERE EXTRACT(YEAR FROM letter_date) = $1`,
+          [currentYear]
+        );
     const seq = String(parseInt(countRes.rows[0]?.count || '0', 10) + 1).padStart(3, '0');
-
-    // If financial penalty, use penalty_amount from query if provided, or from employee's specific record, or incident
-    let empPenaltyAmount = null;
-    if (emp) {
-      const respEmp = await query(
-        `SELECT r.penalty_amount
-         FROM incident_responsible_employees r
-         LEFT JOIN users u ON u.id = r.employee_id
-         WHERE r.incident_id = $1
-           AND (r.employee_id::text = $2::text OR u.employee_id = $3)
-         LIMIT 1`,
-        [id, String(emp.id), emp.employee_id || '']
-      );
-      if (respEmp.rows.length && respEmp.rows[0].penalty_amount) {
-        empPenaltyAmount = respEmp.rows[0].penalty_amount;
-      }
-    }
-
-    const penaltyAmount = (req.query.penaltyAmount !== undefined && req.query.penaltyAmount !== '')
-      ? req.query.penaltyAmount
-      : (empPenaltyAmount || incident.penalty_amount || null);
-
-    // Load live DB letter template if configured (prefer active row; graceful fallback to static defaults)
-    const tplRes = await query(
-      `SELECT *
-       FROM letter_templates
-       WHERE LOWER(TRIM(code)) = LOWER(TRIM($1))
-       ORDER BY is_active DESC, id ASC
-       LIMIT 1`,
-      [templateType]
-    );
-    const dbTemplate = tplRes.rows[0] || null;
-
-    const initialData = buildInitialLetterData({
-      templateType,
-      employee: emp,
-      incident,
-      yearSeq: seq,
-      penaltyAmount,
-      dbTemplate
-    });
+    const refPrefix = isTrainerCategory ? 'JPHRC/TRN' : 'JPHRC/IMC';
+    const referenceNumber = `${refPrefix}/${currentYear}/${seq}`;
+    const letterDate = new Date().toISOString().split('T')[0];
 
     const qrCodeUrl = await generateIncidentQrCode(id);
 
     res.json({
-      ...initialData,
+      templateType: isTrainerCategory ? 'trainer_appointment_letter' : 'manual_letter',
+      templateId: null,
+      templateName: null,
+      requiresPenalty: false,
+      referenceNumber,
+      refNumber: referenceNumber,
+      letterDate,
+      recipientName: emp.name || 'Staff Member',
+      recipientEmpNo: emp.employee_id || '',
+      recipientDepartment: emp.department || '',
+      recipientDesignation: emp.designation || '',
+      recipientEmail: emp.email || '',
+      subject: '',
+      salutation: '',
+      bodyText: '',
+      bodyContent: '',
+      penaltyAmount: null,
+      penaltyAmountWords: null,
+      ccRecipients: [],
       qrCodeUrl,
       qrCodeData: qrCodeUrl,
       incidentUrl: getIncidentUrl(id)
     });
   } catch (error) {
     console.error('[GET /incidents/:id/letters/defaults] error:', error);
-    res.status(500).json({ error: 'Failed to generate letter defaults.' });
+    res.status(500).json({ error: 'Failed to generate letter metadata defaults.' });
   }
 };
 
@@ -360,11 +337,12 @@ exports.saveLetterDraft = async (req, res) => {
 
     const finalTemplateType = normalizeTemplateType(templateType || letterType);
     const finalRefNumber = referenceNumber || refNumber || `JPHRC/IMC/${new Date().getFullYear()}/001`;
-    const finalBodyText = bodyText || bodyContent || '';
+    const finalSubject = String(subject || '').trim();
+    const finalBodyText = String(bodyText || bodyContent || '').trim();
     const finalCcRecipients = await resolveCcRecipients(ccRecipients || ccList || [], query);
 
-    if (!employeeId || !finalBodyText) {
-      return res.status(400).json({ error: 'Please provide employeeId and letter body content.' });
+    if (!employeeId || !finalSubject || !finalBodyText) {
+      return res.status(400).json({ error: 'Please provide employeeId, letter subject, and letter body content.' });
     }
 
     let finalEmpName = recipientName;
@@ -419,14 +397,10 @@ exports.saveLetterDraft = async (req, res) => {
       finalEmpName = 'Staff Member';
     }
 
-    const defaultSalutation = finalEmpName.toLowerCase().startsWith('dr.')
-      ? 'Dear Doctor,'
-      : finalEmpName !== 'Staff Member'
-        ? `Dear ${finalEmpName.split(' ')[0] || finalEmpName},`
-        : 'Dear Staff,';
-    const finalSalutation = (salutation && String(salutation).trim())
+    // Salutation is entered manually inside the body; only persist a separate salutation if explicitly provided
+    const finalSalutation = (salutation !== undefined && salutation !== null && String(salutation).trim())
       ? String(salutation).trim()
-      : defaultSalutation;
+      : null;
 
     const qrCodeUrl = await generateIncidentQrCode(id);
     const pAmt = (penaltyAmount !== undefined && penaltyAmount !== null && penaltyAmount !== '')
@@ -434,13 +408,9 @@ exports.saveLetterDraft = async (req, res) => {
       : null;
     const finalPenaltyWords = penaltyAmountWords || (pAmt ? numberToWords(pAmt) : null);
 
-    // Resolve optional metadata link to letter_templates (frozen snapshot keeps historical letters immutable)
-    const tplLookupRes = await query(
-      `SELECT id, name FROM letter_templates WHERE LOWER(TRIM(code)) = LOWER(TRIM($1)) ORDER BY is_active DESC, id ASC LIMIT 1`,
-      [finalTemplateType]
-    );
-    const matchedTemplateId = tplLookupRes.rows[0]?.id || null;
-    const matchedTemplateName = tplLookupRes.rows[0]?.name || TEMPLATE_DEFINITIONS[finalTemplateType]?.name || null;
+    // Manual letters do not bind to predefined templates (historical snapshots remain preserved on legacy rows)
+    const matchedTemplateId = null;
+    const matchedTemplateName = null;
 
     let savedLetter = null;
     if (letterId) {
@@ -465,7 +435,7 @@ exports.saveLetterDraft = async (req, res) => {
           finalTemplateType,
           finalRefNumber,
           letterDate || new Date(),
-          subject || 'Official Communication Notice',
+          finalSubject,
           finalSalutation,
           finalBodyText,
           pAmt,
@@ -511,7 +481,7 @@ exports.saveLetterDraft = async (req, res) => {
           finalTemplateType,
           finalRefNumber,
           letterDate || new Date(),
-          subject || 'Official Communication Notice',
+          finalSubject,
           finalSalutation,
           finalBodyText,
           pAmt,
@@ -1137,9 +1107,11 @@ function buildLetterEmailHtml(letter, incident, incidentUrl, qrCodeDataUrl) {
           <strong style="color: #0f172a; font-size: 15px;">Subject: ${letter.subject}</strong>
         </div>
 
+        ${letter.salutation && String(letter.salutation).trim() ? `
         <div style="font-weight: 600; margin-bottom: 12px; color: #334155;">
-          ${letter.salutation || 'Dear Staff,'}
+          ${letter.salutation}
         </div>
+        ` : ''}
 
         <div style="font-size: 13.5px; color: #334155; white-space: pre-line; margin-bottom: 24px; text-align: justify;">
 ${letter.body_text}

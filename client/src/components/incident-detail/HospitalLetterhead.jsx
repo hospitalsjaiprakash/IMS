@@ -11,9 +11,9 @@ const PAGE_BREAK_TOLERANCE_PX = 8;
 
 /**
  * Authentic JPHRC Official ISO A4 (210mm x 297mm) Hospital Letterhead canvas shared by
- * AdminLetterTemplatesPage (split-pane live preview), LetterDraftingModal (live preview),
- * and LettersCard (dossier viewer). Renders at fixed 794px width with proportional CSS
- * scaling so typography, margins, header spacing, and line breaks match exported PDFs 1:1.
+ * LetterDraftingModal, TrainerAssignmentModal, and LettersCard. Renders at fixed 794px
+ * width with proportional CSS scaling so typography, margins, header spacing, and line
+ * breaks match exported PDFs 1:1.
  */
 export default function HospitalLetterhead({
   refNumber,
@@ -23,7 +23,7 @@ export default function HospitalLetterhead({
   recipientDepartment,
   recipientDesignation,
   subject,
-  salutation = 'Dear Staff,',
+  salutation = '',
   bodyContent,
   contextBanner,
   status = 'draft',
@@ -45,7 +45,8 @@ export default function HospitalLetterhead({
   const [sheetHeight, setSheetHeight] = useState(A4_HEIGHT_PX);
 
   const isApproved = ['approved', 'dispatched'].includes(status);
-  const formattedSalutation = salutation ? `${salutation.replace(/,+$/, '')},` : 'Dear Staff,';
+  const trimmedSalutation = String(salutation || '').trim();
+  const formattedSalutation = trimmedSalutation ? `${trimmedSalutation.replace(/,+$/, '')},` : '';
   const paragraphs = (bodyContent || 'No letter content written yet.').split(/\n\s*\n/);
   const normalizedCcList = (Array.isArray(ccList) ? ccList : [])
     .map(formatCcDisplay)
@@ -323,9 +324,11 @@ export default function HospitalLetterhead({
                   </div>
                 )}
 
-                <div className="font-semibold text-slate-800 text-[10pt]">
-                  {formattedSalutation}
-                </div>
+                {formattedSalutation && (
+                  <div className="font-semibold text-slate-800 text-[10pt]">
+                    {formattedSalutation}
+                  </div>
+                )}
 
                 <div className="space-y-2 text-[10pt] leading-[1.55] text-justify text-slate-800">
                   {paragraphs.map((p, idx) => (

@@ -3,7 +3,7 @@ import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   LayoutDashboard, FileText, Bell, Settings, LogOut,
-  Users, BarChart3, ChevronRight, Menu, X, Shield, Paperclip, Megaphone, ScrollText
+  Users, BarChart3, ChevronRight, Menu, X, Shield, Paperclip, Megaphone
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useIdleLogout } from '../../hooks/useIdleLogout';
@@ -44,7 +44,6 @@ const getNavItems = (user) => {
       { to: '/admin/users', icon: Users, label: 'Users & Mappings' },
       { to: '/employees', icon: Users, label: 'Employee Directory' },
       { to: '/admin/communications', icon: Megaphone, label: 'Communications' },
-      { to: '/admin/letter-templates', icon: ScrollText, label: 'Letter Templates' },
       { to: '/admin/analytics', icon: BarChart3, label: 'Analytics' },
       { to: '/admin/audit', icon: Shield, label: 'Audit Logs' },
       { to: '/admin/attachments', icon: Paperclip, label: 'Attachments' },
