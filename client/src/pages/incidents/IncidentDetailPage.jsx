@@ -333,7 +333,10 @@ export default function IncidentDetailPage() {
     onError: (e) => toast.error(getApiErrorMessage(e, 'Failed to submit reinvestigation request.')),
   });
 
-  const isConvenor = Boolean(user?.is_imc_lead || user?.isImcLead || user?.is_system_admin || user?.role === 'system_admin');
+  const isConvenor = Boolean(
+    (user?.role === 'imc' && (user?.is_imc_lead || user?.isImcLead)) ||
+    user?.role === 'system_admin'
+  );
   const { data: imcMembers = [] } = useQuery({
     queryKey: ['imcMembers'],
     queryFn: () =>
@@ -454,15 +457,18 @@ export default function IncidentDetailPage() {
       : attachments.filter(a => a.stage === 'investigator_report');
 
   const hasImcFeedback = feedbacks.some(f => f.role === 'imc');
+  const isEmployeeView = user?.role === 'employee';
   const canEditIncident = Boolean(
+    isEmployeeView &&
     user?.id === incident.reporter_id &&
     ['submitted', 'with_hod'].includes(incident.status) &&
     feedbacks.length === 0
   );
-  const canWithdraw = user?.id === incident.reporter_id && ['submitted', 'with_hod'].includes(incident.status);
+  const canWithdraw = isEmployeeView && user?.id === incident.reporter_id && ['submitted', 'with_hod'].includes(incident.status);
 
-  // Reviewers can be ANY active staff mapped to an incident category (TC-02), regardless of primary role
-  const isTargetReviewer = Boolean(incident.is_target_reviewer || incident.is_target_hod);
+  // Strict Symmetric Active-View Isolation (Option A):
+  // Category Reviewer actions are exclusively active inside Staff/Employee view (user.role === 'employee')
+  const isTargetReviewer = isEmployeeView && Boolean(incident.is_target_reviewer || incident.is_target_hod);
   const isPendingRedirectRequester = Boolean(
     incident.status === 'redirect_requested' &&
     incident.redirect_requested_by_user_id &&
@@ -486,9 +492,9 @@ export default function IncidentDetailPage() {
     !incident.user_hod_dept_submitted &&
     !hasImcFeedback;
 
-  const isLead = Boolean(user?.is_imc_lead || user?.isImcLead || user?.is_system_admin || user?.role === 'system_admin');
   const isImcLeadOnly = Boolean(user?.role === 'imc' && (user?.is_imc_lead || user?.isImcLead));
-  const isImcMember = Boolean(user?.role === 'imc' || user?.is_imc_member || user?.isImcMember || isLead);
+  const isLead = Boolean(isImcLeadOnly || user?.role === 'system_admin');
+  const isImcMember = Boolean(user?.role === 'imc' || user?.role === 'system_admin');
 
   const canImcAct =
     isLead &&
@@ -503,11 +509,7 @@ export default function IncidentDetailPage() {
 
   const isManagement = Boolean(
     user?.role === 'head_management' ||
-    user?.is_management_member ||
-    user?.isManagementMember ||
-    user?.role === 'system_admin' ||
-    user?.is_system_admin ||
-    user?.isSystemAdmin
+    user?.role === 'system_admin'
   );
   const hasVerifiedTraining =
     Array.isArray(data?.trainers) &&
@@ -518,7 +520,7 @@ export default function IncidentDetailPage() {
     incident.status === 'with_head_management' &&
     !hasVerifiedTraining &&
     !incident.management_decision;
-  const canReopen = (isManagement || isImcMember) && user?.id !== incident.reporter_id && ['resolved', 'closed'].includes(incident.status);
+  const canReopen = (isManagement || isLead) && user?.id !== incident.reporter_id && ['resolved', 'closed'].includes(incident.status);
 
   // TC-04: Escalation restricted exclusively to IMC Lead / Convenor
   const canEscalate =
@@ -529,14 +531,14 @@ export default function IncidentDetailPage() {
 
   const myInvestigationAssignment = incident.investigators?.find(i => i.investigator_id === user?.id);
   const isAssignedInvestigator = Boolean(myInvestigationAssignment);
-  const isAssignedPrimary = Boolean(
+  const isPanelPrimary = Boolean(
     isAssignedInvestigator &&
       (myInvestigationAssignment.role === 'imc' ||
         myInvestigationAssignment.is_imc_member ||
-        myInvestigationAssignment.is_imc_lead ||
-        isImcMember)
+        myInvestigationAssignment.is_imc_lead)
   );
-  const isAssignedSecondary = Boolean(isAssignedInvestigator && !isAssignedPrimary && !isImcMember);
+  const isAssignedPrimary = Boolean(isPanelPrimary && isImcMember);
+  const isAssignedSecondary = Boolean(isAssignedInvestigator && !isPanelPrimary && isEmployeeView);
   const hasInvestigatorsAssigned = Boolean(incident.investigators && incident.investigators.length > 0);
   const allInvestigatorsCompleted = Boolean(
     incident.all_investigators_submitted ||
@@ -565,12 +567,20 @@ export default function IncidentDetailPage() {
     return false;
   };
 
+  const isFeedbackEditableInActiveRole = (fbRole) => {
+    if (fbRole === 'hod') return isEmployeeView;
+    if (fbRole === 'imc' || fbRole === 'investigator') return ['imc', 'system_admin'].includes(user?.role);
+    if (fbRole === 'head_management') return ['head_management', 'system_admin'].includes(user?.role);
+    return isEmployeeView;
+  };
+
   const assignedCatIds = Array.isArray(incident?.userAssignedCategoryIds) ? incident.userAssignedCategoryIds : [];
   const myEditableFeedbacks = feedbacks.filter(fb => {
     if (isFeedbackLocked(fb)) return false;
+    if (!isFeedbackEditableInActiveRole(fb.role)) return false;
     if (fb.author_id === user?.id) return true;
     // Category handover: currently assigned active Reviewer of the incident's category can edit pre-IMC category feedback
-    if (fb.role === 'hod' && assignedCatIds.length > 0) {
+    if (fb.role === 'hod' && isEmployeeView && assignedCatIds.length > 0) {
       return fb.category_id ? assignedCatIds.includes(fb.category_id) : true;
     }
     return false;
@@ -760,7 +770,6 @@ export default function IncidentDetailPage() {
                 letters={data?.letters || []}
                 responsibleEmployees={incident?.responsible_employees || []}
                 user={user}
-                isManagement={isManagement}
                 onOpenDraftModal={() => {
                   setEditingLetter(null);
                   setDraftingEmployee(null);
@@ -783,7 +792,6 @@ export default function IncidentDetailPage() {
                 incident={incident}
                 trainers={data?.trainers || []}
                 user={user}
-                isManagement={isManagement}
                 onOpenAssignModal={() => setShowAssignTrainerModal(true)}
                 onOpenReportModal={() => setShowTrainerReportModal(true)}
                 onRefetch={refetch}
@@ -792,8 +800,7 @@ export default function IncidentDetailPage() {
               <ClosureSummaryCard
                 incident={incident}
                 finalReport={finalReport}
-                isManagement={isManagement}
-                canImcAct={canImcAct}
+                canReopen={canReopen}
                 onOpenReopenModal={() => setShowReopenModal(true)}
               />
             </div>

@@ -15,13 +15,11 @@ router.get('/stats', authenticate, incidentsController.getDashboardStats);
 router.get('/export', authenticate, incidentsController.exportIncidents);
 router.get('/:id', authenticate, incidentsController.getIncident);
 
-// Employee actions
-router.put('/:id', authenticate, incidentActionsController.updateIncident);
-router.post('/:id/withdraw', authenticate, incidentsController.withdrawIncident);
-
-// Category / Department reviewer actions (object-level assignment enforced in controllers for any active mapped role)
-router.post('/:id/hod-feedback', authenticate, setUploadStage('hod_feedback'), uploadIncidentAttachments, incidentWorkflowController.submitHodFeedback);
-router.post('/:id/request-redirect', authenticate, incidentActionsController.requestRedirect);
+// Employee & Category Reviewer actions (strictly isolated to active Staff/Employee view)
+router.put('/:id', authenticate, authorize('employee'), incidentActionsController.updateIncident);
+router.post('/:id/withdraw', authenticate, authorize('employee'), incidentsController.withdrawIncident);
+router.post('/:id/hod-feedback', authenticate, authorize('employee'), setUploadStage('hod_feedback'), uploadIncidentAttachments, incidentWorkflowController.submitHodFeedback);
+router.post('/:id/request-redirect', authenticate, authorize('employee'), incidentActionsController.requestRedirect);
 
 // Feedback edit
 router.put('/:id/feedback', authenticate, authorize('hod', 'employee', 'imc', 'head_management', 'system_admin'), incidentActionsController.editFeedback);

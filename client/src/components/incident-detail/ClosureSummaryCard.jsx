@@ -4,8 +4,7 @@ import { formatDateTime } from '../../utils/helpers';
 export default function ClosureSummaryCard({
   incident,
   finalReport,
-  isManagement,
-  canImcAct,
+  canReopen,
   onOpenReopenModal,
 }) {
   return (
@@ -66,7 +65,7 @@ export default function ClosureSummaryCard({
             <span className="badge badge-success text-xs font-bold">Case Closed</span>
           </div>
 
-          {(isManagement || canImcAct) && (
+          {canReopen && (
             <div className="pt-2 border-t border-emerald-200 flex justify-end">
               <button
                 type="button"

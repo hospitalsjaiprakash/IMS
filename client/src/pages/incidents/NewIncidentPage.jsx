@@ -27,8 +27,7 @@ export default function NewIncidentPage() {
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
   const isMaintenanceBlocked = Boolean(
-    user?.maintenanceMode &&
-    !(user?.role === 'system_admin' || user?.isSystemAdmin || user?.is_system_admin)
+    user?.maintenanceMode && user?.role !== 'system_admin'
   );
   const [step, setStep] = useState(1);
   const [errors, setErrors] = useState({});

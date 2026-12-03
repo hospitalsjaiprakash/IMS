@@ -9,20 +9,12 @@ const { query } = require('../config/database');
 const { getExpandedDepartmentsForUser } = require('./departmentGroups');
 
 /**
- * Returns true if user holds a privileged governance or administration role
- * (System Admin, IMC Member/Lead, or Head Management).
+ * Returns true if the user's ACTIVE role view is a privileged governance or administration role
+ * (System Admin, IMC, or Head Management). Permanent eligibility flags do not bypass Staff View.
  */
 function isPrivilegedRole(user) {
   if (!user) return false;
-  return Boolean(
-    user.role === 'system_admin' ||
-    user.is_system_admin ||
-    user.role === 'head_management' ||
-    user.is_management_member ||
-    user.role === 'imc' ||
-    user.is_imc_member ||
-    user.is_imc_lead
-  );
+  return ['system_admin', 'head_management', 'imc'].includes(user.role);
 }
 
 /**

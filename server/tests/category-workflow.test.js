@@ -412,12 +412,33 @@ describe('Category-Based Feedback & Routing Workflow Tests (TC-01..TC-06)', () =
       .send({ feedbackText: 'Unmapped user should be rejected' })
       .expect(403);
 
-    // catB mapped staff (role: imc) CAN submit feedback during redirect_requested without overwriting status
+    // Strict symmetric view isolation (Option A): catB mapped staff while in IMC view cannot submit Reviewer feedback (403)
     await request(app)
       .post(`/api/incidents/${multiIncId}/hod-feedback`)
       .set('Authorization', `Bearer ${imcMemberToken}`)
+      .send({ feedbackText: 'Blocked while in IMC view' })
+      .expect(403);
+
+    // After switching to Staff/Employee view, catB mapped staff CAN submit feedback during redirect_requested without overwriting status
+    const imcEmpSwitch = await request(app)
+      .post('/api/auth/switch-role')
+      .set('Authorization', `Bearer ${imcMemberToken}`)
+      .send({ targetRole: 'employee' })
+      .expect(200);
+
+    await request(app)
+      .post(`/api/incidents/${multiIncId}/hod-feedback`)
+      .set('Authorization', `Bearer ${imcEmpSwitch.body.token}`)
       .send({ feedbackText: `Category B feedback by non-HOD/IMC mapped reviewer ${tag}` })
       .expect(200);
+
+    // Switch imcMember back to IMC view for subsequent tests
+    const imcBackSwitch = await request(app)
+      .post('/api/auth/switch-role')
+      .set('Authorization', `Bearer ${imcEmpSwitch.body.token}`)
+      .send({ targetRole: 'imc' })
+      .expect(200);
+    imcMemberToken = imcBackSwitch.body.token;
 
     const midState = await query('SELECT status FROM incidents WHERE id = $1', [multiIncId]);
     assert.equal(midState.rows[0].status, 'redirect_requested', 'Status must stay redirect_requested while IMC has not yet resolved the redirect');

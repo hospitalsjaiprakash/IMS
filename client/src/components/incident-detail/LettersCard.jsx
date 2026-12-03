@@ -15,7 +15,6 @@ export default function LettersCard({
   letters = [],
   responsibleEmployees = [],
   user,
-  isManagement,
   onOpenDraftModal,
   onDraftForEmployee,
   onEditDraft,
@@ -87,8 +86,14 @@ export default function LettersCard({
     }
   };
 
-  const isImcLead = Boolean(user?.is_imc_lead || user?.isImcLead || user?.is_system_admin || user?.role === 'system_admin');
-  const isMgmtUser = Boolean(isManagement || user?.role === 'head_management' || user?.role === 'system_admin');
+  const isImcLead = Boolean(
+    (user?.role === 'imc' && (user?.is_imc_lead || user?.isImcLead)) ||
+    user?.role === 'system_admin'
+  );
+  const isMgmtUser = Boolean(
+    user?.role === 'head_management' ||
+    user?.role === 'system_admin'
+  );
 
   const employeeLetters = (letters || []).filter(
     l =>

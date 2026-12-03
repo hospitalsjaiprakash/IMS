@@ -25,7 +25,7 @@ export default function IncidentsListPage() {
   const location = useLocation();
   const colMenuRef = useRef(null);
 
-  const isReviewer = Boolean(user?.isReviewer || user?.isFeedbackReviewer);
+  const isReviewer = user?.role === 'employee' && Boolean(user?.isReviewer || user?.isFeedbackReviewer);
   const canViewAllOrDept = isReviewer || ['imc', 'head_management', 'system_admin'].includes(user?.role);
   const defaultViewMode = canViewAllOrDept ? 'department' : 'my_incidents';
 

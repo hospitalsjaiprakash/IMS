@@ -774,6 +774,18 @@ exports.editFeedback = async (req, res) => {
 
     const fb = fbResult.rows[0];
 
+    // Strict Active-View Isolation: feedback tier must match the caller's active role view
+    const activeRoleMatchesFeedback =
+      (fb.role === 'hod' && role === 'employee') ||
+      (['imc', 'investigator'].includes(fb.role) && ['imc', 'system_admin'].includes(role)) ||
+      (fb.role === 'head_management' && ['head_management', 'system_admin'].includes(role));
+
+    if (!activeRoleMatchesFeedback) {
+      return res.status(403).json({
+        error: 'Please switch to the matching role view before editing this feedback.'
+      });
+    }
+
     // Rule: For upper stages (investigator, imc, head_management), only original author can edit.
     // For category feedback (role = 'hod'), either original author OR an active assigned Reviewer of that category can edit before IMC/Management review.
     let canEditThisFeedback = fb.author_id === req.user.id;

@@ -1432,15 +1432,8 @@ exports.submitInvestigatorReport = async (req, res) => {
       return res.status(403).json({ error: 'Only assigned investigators or IMC members can submit an investigation report.' });
     }
 
-    const assignedInv = assignedCheck.rows[0];
-    const isPrimary = Boolean(
-      isUserImc ||
-      (assignedInv && (
-        assignedInv.role === 'imc' ||
-        assignedInv.is_imc_member ||
-        assignedInv.is_imc_lead
-      ))
-    );
+    // Strict active-role check: only active IMC (or System Admin) view can submit the centralized primary investigation report
+    const isPrimary = isUserImc;
 
     if (!isPrimary) {
       await client.query('ROLLBACK');
