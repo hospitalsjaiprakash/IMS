@@ -2,7 +2,6 @@ const express = require('express');
 const router = express.Router();
 const { authenticate, authorize } = require('../middleware/auth');
 const adminController = require('../controllers/adminController');
-const letterTemplatesController = require('../controllers/letterTemplatesController');
 const { setUploadStage, uploadSingle } = require('../middleware/upload');
 const { otpLimiter } = require('../middleware/rateLimiter');
 
@@ -75,14 +74,6 @@ router.get('/department-groups', authenticate, authorize('system_admin'), adminC
 router.post('/department-groups', authenticate, authorize('system_admin'), adminController.createDepartmentGroup);
 router.put('/department-groups/:id', authenticate, authorize('system_admin'), adminController.updateDepartmentGroup);
 router.delete('/department-groups/:id', authenticate, authorize('system_admin'), adminController.deleteDepartmentGroup);
-
-// Dynamic Letter Templates Management
-router.get('/letter-templates', authenticate, authorize('system_admin'), letterTemplatesController.listAdminLetterTemplates);
-router.post('/letter-templates', authenticate, authorize('system_admin'), letterTemplatesController.createLetterTemplate);
-router.put('/letter-templates/:id', authenticate, authorize('system_admin'), letterTemplatesController.updateLetterTemplate);
-router.post('/letter-templates/:id/deactivate', authenticate, authorize('system_admin'), letterTemplatesController.deactivateLetterTemplate);
-router.post('/letter-templates/:id/restore', authenticate, authorize('system_admin'), letterTemplatesController.restoreLetterTemplate);
-router.delete('/letter-templates/:id', authenticate, authorize('system_admin'), letterTemplatesController.deleteLetterTemplate);
 
 // HRMS Webhook Logs
 router.get('/webhooks/logs', authenticate, authorize('system_admin'), adminController.getWebhookLogs);

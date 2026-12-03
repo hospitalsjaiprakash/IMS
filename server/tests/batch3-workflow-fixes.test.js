@@ -184,7 +184,7 @@ describe('Batch 3 Workflow Fixes (#15, #16, #20, #21)', () => {
     const incidentId = incRes.rows[0].id;
     createdIncidentIds.push(incidentId);
 
-    // 1. Create initial draft for empA ("Rahul Verma") without explicit salutation -> should auto-compute "Dear Rahul,"
+    // 1. Create initial draft for empA ("Rahul Verma") without separate salutation -> must persist NULL (salutation lives inside body)
     const createDraftRes = await request(app)
       .post(`/api/incidents/${incidentId}/letters/draft`)
       .set('Authorization', `Bearer ${imcLeadToken}`)
@@ -195,20 +195,19 @@ describe('Batch 3 Workflow Fixes (#15, #16, #20, #21)', () => {
         recipientDepartment: empA.department,
         recipientDesignation: empA.designation,
         recipientEmail: empA.email,
-        templateType: 'warning_penalty_letter',
         refNumber: `JPHRC/IMC/2026/901`,
         subject: 'Warning & Penalty Letter',
-        bodyContent: 'Initial penalty clause text.',
-        penaltyAmount: 1500
+        bodyContent: 'Dear Rahul,\n\nInitial penalty clause text.'
       });
     assert.equal(createDraftRes.status, 200);
     const letterId = createDraftRes.body.letter.id;
-    assert.equal(createDraftRes.body.letter.salutation, 'Dear Rahul,');
+    assert.equal(createDraftRes.body.letter.salutation, null, 'Manual letter without explicit salutation must store NULL (no auto-injected Dear Rahul)');
+    assert.equal(createDraftRes.body.letter.template_type, 'manual_letter');
     assert.equal(createDraftRes.body.letter.recipient_department, empA.department);
     assert.equal(createDraftRes.body.letter.recipient_designation, empA.designation);
     assert.equal(createDraftRes.body.letter.recipient_email, empA.email);
 
-    // 2. Edit existing draft: clear recipientDepartment, recipientDesignation, and recipientEmail to null, and set custom salutation
+    // 2. Edit existing draft: clear recipientDepartment, recipientDesignation, and recipientEmail to null
     const updateDraftRes = await request(app)
       .post(`/api/incidents/${incidentId}/letters/draft`)
       .set('Authorization', `Bearer ${imcLeadToken}`)
@@ -220,15 +219,13 @@ describe('Batch 3 Workflow Fixes (#15, #16, #20, #21)', () => {
         recipientDepartment: null,
         recipientDesignation: null,
         recipientEmail: null,
-        templateType: 'warning_penalty_letter',
         refNumber: `JPHRC/IMC/2026/901`,
         subject: 'Updated Warning & Penalty Letter',
-        salutation: 'Dear Mr. Rahul Verma,',
-        bodyContent: 'Updated penalty clause text.',
-        penaltyAmount: 2500
+        salutation: null,
+        bodyContent: 'Dear Mr. Rahul Verma,\n\nUpdated penalty clause text.'
       });
     assert.equal(updateDraftRes.status, 200);
-    assert.equal(updateDraftRes.body.letter.salutation, 'Dear Mr. Rahul Verma,');
+    assert.equal(updateDraftRes.body.letter.salutation, null);
     assert.equal(updateDraftRes.body.letter.recipient_department, null, 'Cleared department must persist as NULL');
     assert.equal(updateDraftRes.body.letter.recipient_designation, null, 'Cleared designation must persist as NULL');
     assert.equal(updateDraftRes.body.letter.recipient_email, null, 'Cleared email must persist as NULL');

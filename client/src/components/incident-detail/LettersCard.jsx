@@ -190,10 +190,17 @@ export default function LettersCard({
     const customLabel = typeof letter === 'object'
       ? (letter?.template_name || letter?.template_name_snapshot || '')
       : '';
-    const t = String(type || '').toLowerCase();
-    const fallbackLabel = customLabel || (t
-      ? t.replace(/[_-]+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()).trim()
-      : 'Official Letter');
+    const t = String(type || '').toLowerCase().trim();
+
+    // Newly drafted manual letters do not display a template-type badge
+    if (!t || t === 'manual_letter' || (t === 'custom_letter' && !customLabel)) {
+      return null;
+    }
+
+    const fallbackLabel = customLabel || t
+      .replace(/[_-]+/g, ' ')
+      .replace(/\b\w/g, (ch) => ch.toUpperCase())
+      .trim();
 
     if (t.includes('penalty') || t.includes('termination')) {
       return <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">{customLabel || (t.includes('penalty') ? 'Warning & Financial Penalty' : fallbackLabel)}</span>;

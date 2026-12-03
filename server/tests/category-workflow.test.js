@@ -643,20 +643,22 @@ describe('Category-Based Feedback & Routing Workflow Tests (TC-01..TC-06)', () =
       ? savedLetter.cc_recipients
       : JSON.parse(savedLetter.cc_recipients || '[]');
 
+    const expectedCcLabel = `${ccEmp.full_name} — ${ccEmp.designation} (${ccEmp.department})`;
     assert.equal(savedCc.length, 1, 'Free-text CC strings must be ignored and only directory employee kept');
     assert.equal(savedCc[0].employee_id, ccEmp.employee_id);
     assert.equal(savedCc[0].name, ccEmp.full_name);
     assert.equal(savedCc[0].designation, ccEmp.designation);
+    assert.equal(savedCc[0].department, ccEmp.department);
     assert.equal(savedCc[0].email, ccEmp.email, 'Server must hydrate authoritative directory email');
-    assert.equal(savedCc[0].label, `${ccEmp.full_name} — ${ccEmp.designation}`);
+    assert.equal(savedCc[0].label, expectedCcLabel);
 
-    // 4. Verify letter HTML rendering includes Full Name — Complete Designation & hides section when empty
+    // 4. Verify letter HTML rendering includes Full Name — Designation (Department) & hides section when empty
     const htmlWithCc = buildLetterHtml({
       letter: savedLetter,
       incident: { id: penIncId, reference_id: `JPHRC/IMS/2026/${tag}` },
       approvers: { draftedByName: imcLeadUser.full_name, approvedByName: mgmtUser.full_name }
     });
-    assert.ok(htmlWithCc.includes(`${ccEmp.full_name} — ${ccEmp.designation}`));
+    assert.ok(htmlWithCc.includes(expectedCcLabel));
     assert.equal(htmlWithCc.includes('(Member)'), false);
 
     const htmlNoCc = buildLetterHtml({
@@ -783,6 +785,8 @@ describe('Category-Based Feedback & Routing Workflow Tests (TC-01..TC-06)', () =
       .send({
         trainerId: imcMemberUser.id,
         trainingTopic: `Safety Protocol ${tag}`,
+        letterSubject: `Trainer Appointment — Safety Protocol ${tag}`,
+        letterBody: `Dear Trainer,\n\nYou are appointed to conduct Safety Protocol ${tag}.`,
         traineeIds: [reviewerEmp.id],
         ccRecipients: [{ employee_id: ccEmp.employee_id }]
       })
@@ -796,6 +800,7 @@ describe('Category-Based Feedback & Routing Workflow Tests (TC-01..TC-06)', () =
     assert.equal(apptCc.length, 1, 'Trainer appointment letter must only contain selected CC staff (no predefined CC)');
     assert.equal(apptCc[0].employee_id, ccEmp.employee_id);
     assert.equal(apptCc[0].designation, ccEmp.designation);
-    assert.equal(apptCc[0].label, `${ccEmp.full_name} — ${ccEmp.designation}`);
+    assert.equal(apptCc[0].department, ccEmp.department);
+    assert.equal(apptCc[0].label, `${ccEmp.full_name} — ${ccEmp.designation} (${ccEmp.department})`);
   });
 });
