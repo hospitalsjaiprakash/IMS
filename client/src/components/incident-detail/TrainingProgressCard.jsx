@@ -31,6 +31,7 @@ export default function TrainingProgressCard({
   const [selectedLetterAssignment, setSelectedLetterAssignment] = useState(null);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
 
+  const isPrivileged = ['system_admin', 'imc', 'head_management'].includes(user?.role);
   const isImcLead = Boolean(
     (user?.role === 'imc' && (user?.is_imc_lead || user?.isImcLead)) ||
     user?.role === 'system_admin'
@@ -419,7 +420,7 @@ export default function TrainingProgressCard({
             </div>
 
             {/* Official Appointment Letter Row */}
-            {(t.letter_reference_number || t.appointment_letter_id) && (
+            {isPrivileged && (t.letter_reference_number || t.appointment_letter_id) && (
               <div className="bg-indigo-50/70 border border-indigo-200/80 rounded-lg p-2.5 flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[11px] font-bold text-indigo-900 bg-white px-2 py-0.5 rounded border border-indigo-200">
@@ -452,6 +453,13 @@ export default function TrainingProgressCard({
                     </button>
                   )}
                 </div>
+              </div>
+            )}
+            {!isPrivileged && (t.letter_dispatched || t.letter_reference_number || t.appointment_letter_id) && (
+              <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-lg px-2.5 py-2 flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800">
+                  <CheckCircle2 size={12} className="text-emerald-600" /> Appointment Letter Dispatched
+                </span>
               </div>
             )}
 
@@ -632,7 +640,7 @@ export default function TrainingProgressCard({
       )}
 
       {/* --- TRAINER APPOINTMENT LETTER MODAL --- */}
-      {viewAppointmentLetterModal && (selectedLetterAssignment || activeAssignment) && (() => {
+      {isPrivileged && viewAppointmentLetterModal && (selectedLetterAssignment || activeAssignment) && (() => {
         const letterTarget = selectedLetterAssignment || activeAssignment;
         return (
           <Modal

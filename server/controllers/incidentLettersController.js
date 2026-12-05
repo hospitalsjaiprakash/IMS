@@ -11,9 +11,7 @@ const { buildEmailDispatchNoticeHtml } = require('../templates/letterHtmlTemplat
 const { isR2Configured, uploadToR2, downloadFromR2 } = require('../config/s3');
 const {
   isPrivilegedRole,
-  canUserAccessIncident,
-  getUserManagedDepartmentsForIncident,
-  canNonPrivilegedUserViewLetter
+  canUserAccessIncident
 } = require('../utils/accessControl');
 
 /**
@@ -69,6 +67,11 @@ exports.getIncidentLetters = async (req, res) => {
       return res.status(403).json({ error: 'Access denied: You are not authorized to view letters for this incident.' });
     }
 
+    // Formal letters are strictly visible in the portal to Admin, IMC, and Management only
+    if (!isPrivilegedRole(req.user)) {
+      return res.json([]);
+    }
+
     const result = await query(
       `SELECT l.*,
               l.recipient_name as employee_name,
@@ -100,16 +103,8 @@ exports.getIncidentLetters = async (req, res) => {
       [id]
     );
 
-    let visibleRows = result.rows;
-    if (!isPrivilegedRole(req.user)) {
-      const managedDepts = await getUserManagedDepartmentsForIncident(req.user, id);
-      visibleRows = visibleRows.filter((letter) =>
-        canNonPrivilegedUserViewLetter(req.user, letter, managedDepts)
-      );
-    }
-
     // Ensure qr_code_url is fresh/valid for each letter
-    const lettersWithQr = await Promise.all(visibleRows.map(async (letter) => {
+    const lettersWithQr = await Promise.all(result.rows.map(async (letter) => {
       if (!letter.qr_code_url) {
         letter.qr_code_url = await generateIncidentQrCode(id);
       }
@@ -130,6 +125,13 @@ exports.getIncidentLetters = async (req, res) => {
 exports.getLetterPdf = async (req, res) => {
   try {
     const { id, letterId } = req.params;
+
+    // Formal letters & PDFs are strictly viewable in the portal by Admin, IMC, and Management only
+    if (!isPrivilegedRole(req.user)) {
+      return res.status(403).json({
+        error: 'Access denied: Official letters are only viewable in the portal by Admin, IMC Committee members, and Management.'
+      });
+    }
 
     const allowed = await canUserAccessIncident(req.user, id);
     if (!allowed) {
@@ -161,18 +163,6 @@ exports.getLetterPdf = async (req, res) => {
 
     const letter = letterRes.rows[0];
     const isApproved = ['approved', 'dispatched'].includes(letter.status);
-    const privileged = isPrivilegedRole(req.user);
-
-    // Non-privileged users cannot access draft/pending letters or letters addressed to unrelated staff
-    if (!privileged) {
-      if (!isApproved) {
-        return res.status(403).json({ error: 'Access denied: Draft or pending letters are restricted to IMC and Management.' });
-      }
-      const managedDepts = await getUserManagedDepartmentsForIncident(req.user, id);
-      if (!canNonPrivilegedUserViewLetter(req.user, letter, managedDepts)) {
-        return res.status(403).json({ error: 'Access denied: You are not authorized to access this formal letter.' });
-      }
-    }
 
     const safeRefName = String(letter.reference_number || 'letter').replace(/[^a-zA-Z0-9._-]/g, '_');
 

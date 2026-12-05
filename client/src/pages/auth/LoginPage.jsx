@@ -1,16 +1,23 @@
 import { useState, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
 import { authApi, pingServer } from '../../api';
 import { AlertCircle, CheckCircle2, UserPlus, LogIn, ArrowLeft, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { Spinner } from '../../components/ui';
-import { getRoleDashboard, validatePassword, getApiErrorMessage } from '../../utils/helpers';
+import {
+  getRoleDashboard,
+  validatePassword,
+  getApiErrorMessage,
+  peekPostLoginRedirect,
+  clearPostLoginRedirect,
+} from '../../utils/helpers';
 
 import jphBuildImg from '../../assets/JPHBUILD.webp';
 import logoImg from '../../assets/logo.webp';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login, register, requestRegistrationOtp, loading } = useAuthStore();
   const bgRef = useRef(null);
 
@@ -80,7 +87,9 @@ export default function LoginPage() {
     setServerSlow(false);
 
     if (result.success) {
-      navigate(getRoleDashboard(result.user));
+      const redirectTarget = peekPostLoginRedirect(location.state?.from) || getRoleDashboard(result.user);
+      clearPostLoginRedirect();
+      navigate(redirectTarget, { replace: true });
     } else {
       const isTimeout =
         Boolean(result.isNetworkError) ||
@@ -238,7 +247,9 @@ export default function LoginPage() {
         password: forgotForm.newPassword,
       });
       if (loginResult.success) {
-        navigate(getRoleDashboard(loginResult.user));
+        const redirectTarget = peekPostLoginRedirect(location.state?.from) || getRoleDashboard(loginResult.user);
+        clearPostLoginRedirect();
+        navigate(redirectTarget, { replace: true });
         return;
       }
       setSuccessMsg(res.data.message || 'Password reset successfully! Please log in.');

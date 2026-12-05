@@ -9,8 +9,9 @@ const {
   getReviewerScope,
   canUserAccessIncident,
   getUserAssignedCategoriesForIncident,
-  getUserManagedDepartmentsForIncident,
-  canNonPrivilegedUserViewLetter,
+  sanitizeIncidentForUser,
+  sanitizeTrainerForUser,
+  sanitizeAuditLogsForUser,
   filterIncidentEventsForUser
 } = require('../utils/accessControl');
 const { getRuntimeSystemConfig } = require('../utils/systemConfigCache');
@@ -728,7 +729,9 @@ exports.getIncidents = async (req, res) => {
       [...params, limit, offset]
     );
 
-    let incidentsList = incidentsResult.rows;
+    let incidentsList = incidentsResult.rows.map((row) =>
+      sanitizeIncidentForUser(req.user, row)
+    );
 
     res.json({
       incidents: incidentsList,
@@ -878,7 +881,9 @@ exports.exportIncidents = async (req, res) => {
     const { sanitizeCsvCell } = require('../utils/csvSanitizer');
 
     // Neutralize potential spreadsheet formula injection in exported text cells
-    const incidentsList = result.rows.map((row) => ({
+    const incidentsList = result.rows.map((rawRow) => {
+      const row = sanitizeIncidentForUser(req.user, rawRow);
+      return {
       ...row,
       severity: row.severity && row.severity !== 'Pending' ? row.severity : null,
       reference_id: sanitizeCsvCell(row.reference_id),
@@ -897,7 +902,8 @@ exports.exportIncidents = async (req, res) => {
       hod_feedback: row.hod_feedback ? sanitizeCsvCell(row.hod_feedback) : row.hod_feedback,
       imc_feedback: row.imc_feedback ? sanitizeCsvCell(row.imc_feedback) : row.imc_feedback,
       mgmt_feedback: row.mgmt_feedback ? sanitizeCsvCell(row.mgmt_feedback) : row.mgmt_feedback
-    }));
+      };
+    });
 
     res.json({
       success: true,
@@ -1048,41 +1054,37 @@ exports.getIncident = async (req, res) => {
     );
     incident.responsible_employees = respEmps.rows;
 
-    // Get formal letters
-    const lettersRes = await query(
-      `SELECT l.*, 
-              l.recipient_name as employee_name,
-              COALESCE(
-                CASE WHEN l.recipient_emp_no ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN NULL ELSE l.recipient_emp_no END,
-                u_recip.employee_id,
-                l.recipient_emp_no
-              ) as employee_code,
-              l.recipient_department as employee_department,
-              l.recipient_designation as employee_designation,
-              l.reference_number as ref_number,
-              l.template_type as letter_type,
-              l.body_text as body_content,
-              l.cc_recipients as cc_list,
-              l.qr_code_url as qr_code_data,
-              u_recip.employee_id as user_employee_id,
-              u_recip.department as user_department,
-              u_draft.full_name as created_by_name,
-              u_app.full_name as approved_by_name
-       FROM incident_letters l
-       LEFT JOIN users u_draft ON u_draft.id = l.drafted_by
-       LEFT JOIN users u_app ON u_app.id = l.approved_by
-       LEFT JOIN users u_recip ON u_recip.id::text = l.employee_id::text OR u_recip.id::text = l.recipient_emp_no
-       WHERE l.incident_id = $1
-       ORDER BY l.created_at ASC`,
-      [incident.id]
-    );
-
-    let visibleLetters = lettersRes.rows;
-    if (!isPrivilegedRole(req.user)) {
-      const managedDepts = await getUserManagedDepartmentsForIncident(req.user, incident.id);
-      visibleLetters = visibleLetters.filter((letter) =>
-        canNonPrivilegedUserViewLetter(req.user, letter, managedDepts)
+    // Formal letters are strictly visible in the portal to Admin, IMC, and Management only
+    let visibleLetters = [];
+    if (isPrivilegedRole(req.user)) {
+      const lettersRes = await query(
+        `SELECT l.*, 
+                l.recipient_name as employee_name,
+                COALESCE(
+                  CASE WHEN l.recipient_emp_no ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN NULL ELSE l.recipient_emp_no END,
+                  u_recip.employee_id,
+                  l.recipient_emp_no
+                ) as employee_code,
+                l.recipient_department as employee_department,
+                l.recipient_designation as employee_designation,
+                l.reference_number as ref_number,
+                l.template_type as letter_type,
+                l.body_text as body_content,
+                l.cc_recipients as cc_list,
+                l.qr_code_url as qr_code_data,
+                u_recip.employee_id as user_employee_id,
+                u_recip.department as user_department,
+                u_draft.full_name as created_by_name,
+                u_app.full_name as approved_by_name
+         FROM incident_letters l
+         LEFT JOIN users u_draft ON u_draft.id = l.drafted_by
+         LEFT JOIN users u_app ON u_app.id = l.approved_by
+         LEFT JOIN users u_recip ON u_recip.id::text = l.employee_id::text OR u_recip.id::text = l.recipient_emp_no
+         WHERE l.incident_id = $1
+         ORDER BY l.created_at ASC`,
+        [incident.id]
       );
+      visibleLetters = lettersRes.rows;
     }
 
     // Get training assignments and reports
@@ -1199,11 +1201,14 @@ exports.getIncident = async (req, res) => {
     );
 
     const visibleEvents = filterIncidentEventsForUser(req.user, eventsRes.rows);
+    const visibleTrainers = trainersRes.rows.map((t) => sanitizeTrainerForUser(req.user, t));
+    const visibleTimelineEvents = sanitizeAuditLogsForUser(req.user, auditLogsRes.rows);
+    const sanitizedIncident = sanitizeIncidentForUser(req.user, incident);
     const isActiveEmployeeView = req.user.role === 'employee';
 
     res.json({
       incident: {
-        ...incident,
+        ...sanitizedIncident,
         departments: depts.rows,
         categories: cats.rows,
         incident_categories: cats.rows.map(c => c.name),
@@ -1220,8 +1225,8 @@ exports.getIncident = async (req, res) => {
       attachments: attachments.rows,
       finalReport: finalReport.rows[0] || null,
       letters: visibleLetters,
-      trainers: trainersRes.rows,
-      timelineEvents: auditLogsRes.rows,
+      trainers: visibleTrainers,
+      timelineEvents: visibleTimelineEvents,
       events: visibleEvents
     });
 

@@ -344,13 +344,27 @@ describe('Batch 1 High-Impact Workflow Fixes (#1, #3, #4, #5, #6)', () => {
     const appointmentLetterId = assignRes.body.assignment.appointment_letter?.id;
     assert.ok(appointmentLetterId);
 
-    // #4: getIncident returns full letter_* fields on trainers[0] and PDF endpoint authorizes CC staff
-    const incAfterTrainer = await request(app)
+    // #4: Non-privileged CC employee can open the incident (QR/link access), sees letter_dispatched=true only,
+    // with trainer appointment letter contents stripped; privileged IMC Lead receives full letter_* fields.
+    const incAfterTrainerCc = await request(app)
       .get(`/api/incidents/${incId}`)
       .set('Authorization', `Bearer ${ccEmpToken}`)
       .expect(200);
 
-    const trainerEntry = incAfterTrainer.body.trainers[0];
+    const ccTrainerEntry = incAfterTrainerCc.body.trainers[0];
+    assert.equal(ccTrainerEntry.letter_dispatched, true);
+    assert.equal(ccTrainerEntry.letter_reference_number, undefined);
+    assert.equal(ccTrainerEntry.letter_body_text, undefined);
+    assert.equal(ccTrainerEntry.letter_subject, undefined);
+    assert.equal(ccTrainerEntry.letter_qr_code_url, undefined);
+    assert.equal(ccTrainerEntry.appointment_letter_id, undefined);
+
+    const incAfterTrainerImc = await request(app)
+      .get(`/api/incidents/${incId}`)
+      .set('Authorization', `Bearer ${imcLeadToken}`)
+      .expect(200);
+
+    const trainerEntry = incAfterTrainerImc.body.trainers[0];
     assert.ok(trainerEntry.letter_reference_number?.startsWith('JPHRC/TRN/'));
     assert.ok(trainerEntry.letter_body_text?.includes('SOP Refresher'));
     assert.ok(trainerEntry.letter_qr_code_url);
@@ -392,7 +406,14 @@ describe('Batch 1 High-Impact Workflow Fixes (#1, #3, #4, #5, #6)', () => {
       .set('Authorization', `Bearer ${ccEmpToken}`)
       .expect(200);
     assert.equal(trainersListRes.body[0].report_attachments.length, 3);
-    assert.ok(trainersListRes.body[0].letter_reference_number?.startsWith('JPHRC/TRN/'));
+    assert.equal(trainersListRes.body[0].letter_dispatched, true);
+    assert.equal(trainersListRes.body[0].letter_reference_number, undefined);
+
+    const trainersListImcRes = await request(app)
+      .get(`/api/incidents/${incId}/trainers`)
+      .set('Authorization', `Bearer ${imcLeadToken}`)
+      .expect(200);
+    assert.ok(trainersListImcRes.body[0].letter_reference_number?.startsWith('JPHRC/TRN/'));
 
     const trEvent = afterReport.body.events.find((e) => e.event_type === 'TRAINING_REPORT_SUBMITTED');
     assert.equal(trEvent.attachments.length, 3, 'All 3 files must link to Case Story event');

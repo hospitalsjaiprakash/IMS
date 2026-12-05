@@ -386,13 +386,19 @@ describe('Comprehensive Security Hardening Verification Suite (Risks #1-#16)', (
       .set('Authorization', `Bearer ${reporterToken}`)
       .expect(403);
 
-    // Recipient sees ONLY their approved letter (NOT draft)
+    // Recipient can still open the Incident Story (200) via QR/link,
+    // but formal letters and PDFs are strictly restricted to Admin, IMC, and Management
+    const rcpIncident = await request(app)
+      .get(`/api/incidents/${testIncidentId}`)
+      .set('Authorization', `Bearer ${recipientToken}`)
+      .expect(200);
+    assert.equal(rcpIncident.body.letters.length, 0, 'Recipient must not see formal letters in the incident portal');
+
     const rcpLetters = await request(app)
       .get(`/api/incidents/${testIncidentId}/letters`)
       .set('Authorization', `Bearer ${recipientToken}`)
       .expect(200);
-    assert.equal(rcpLetters.body.length, 1);
-    assert.equal(rcpLetters.body[0].id, approvedLetterId);
+    assert.equal(rcpLetters.body.length, 0, 'Recipient must receive empty letters list from /letters endpoint');
 
     // Recipient blocked from draft PDF (403)
     await request(app)
@@ -400,12 +406,11 @@ describe('Comprehensive Security Hardening Verification Suite (Risks #1-#16)', (
       .set('Authorization', `Bearer ${recipientToken}`)
       .expect(403);
 
-    // Recipient CAN view their own approved letter PDF (200 application/pdf)
-    const rcpPdf = await request(app)
+    // Recipient ALSO blocked from approved letter PDF in portal (403)
+    await request(app)
       .get(`/api/incidents/${testIncidentId}/letters/${approvedLetterId}/pdf`)
       .set('Authorization', `Bearer ${recipientToken}`)
-      .expect(200);
-    assert.ok(rcpPdf.headers['content-type'].includes('application/pdf'));
+      .expect(403);
 
     // Assigned trainer CAN view trainers for the incident
     const trRes = await request(app)
@@ -972,13 +977,13 @@ describe('Comprehensive Security Hardening Verification Suite (Risks #1-#16)', (
       'GET /api/incidents/:id must not leak internal LETTER_DRAFTED events to non-privileged users'
     );
 
-    // 3. Recipient on GET /api/incidents/:id sees ONLY their approved letter (never draft)
+    // 3. Recipient on GET /api/incidents/:id can still open the Incident Story (200),
+    //    but sees ZERO letters in the portal (letters are strictly Admin/IMC/Management only)
     const rcpDetail = await request(app)
       .get(`/api/incidents/${testIncidentId}`)
       .set('Authorization', `Bearer ${recipientToken}`)
       .expect(200);
-    assert.equal(rcpDetail.body.letters.length, 1);
-    assert.equal(rcpDetail.body.letters[0].id, approvedLetterId);
+    assert.equal(rcpDetail.body.letters.length, 0);
 
     // 4. Assigned trainer CAN view GET /api/incidents/:id (200) and sees zero letters
     const trDetail = await request(app)

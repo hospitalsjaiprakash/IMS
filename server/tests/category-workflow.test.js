@@ -706,23 +706,31 @@ describe('Category-Based Feedback & Routing Workflow Tests (TC-01..TC-06)', () =
     );
     assert.ok(ccNotif.rows.length >= 1, 'CC employee must receive in-app notification on letter dispatch');
 
-    // CC employee can open incident, see the approved letter, and fetch its PDF
-    await request(app)
+    // CC employee can open the Incident Story via QR/link, but CANNOT view letters, PDFs, or penalty amounts in portal
+    const ccIncRes = await request(app)
       .get(`/api/incidents/${penIncId}`)
       .set('Authorization', `Bearer ${ccEmpToken}`)
       .expect(200);
+    assert.equal(ccIncRes.body.letters.length, 0, 'CC employee must not see letters in incident detail');
+    assert.equal(ccIncRes.body.incident.penalty_amount, null, 'CC employee must not see incident penalty amount');
 
     const ccLettersRes = await request(app)
       .get(`/api/incidents/${penIncId}/letters`)
       .set('Authorization', `Bearer ${ccEmpToken}`)
       .expect(200);
-    assert.ok(ccLettersRes.body.some((l) => l.id === savedLetter.id), 'CC employee must be able to view approved CC letter');
+    assert.equal(ccLettersRes.body.length, 0, 'CC employee must receive empty letters list');
 
-    const ccPdfRes = await request(app)
+    await request(app)
       .get(`/api/incidents/${penIncId}/letters/${savedLetter.id}/pdf`)
       .set('Authorization', `Bearer ${ccEmpToken}`)
+      .expect(403);
+
+    // Privileged IMC Lead CAN still view the approved letter and fetch its PDF
+    const imcPdfRes = await request(app)
+      .get(`/api/incidents/${penIncId}/letters/${savedLetter.id}/pdf`)
+      .set('Authorization', `Bearer ${imcLeadToken}`)
       .expect(200);
-    assert.equal(ccPdfRes.headers['content-type'], 'application/pdf');
+    assert.equal(imcPdfRes.headers['content-type'], 'application/pdf');
 
     // Unrelated bystander employee remains blocked (403)
     await request(app)

@@ -1,11 +1,16 @@
 import { Suspense, lazy, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Link } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { createSyncStoragePersister } from '@tanstack/query-sync-storage-persister';
 import { Toaster } from 'react-hot-toast';
 import { useAuthStore } from './store/authStore';
 import { queryClient, QUERY_CACHE_KEY, QUERY_CACHE_BUSTER } from './utils/queryClient';
-import { getRoleDashboard } from './utils/helpers';
+import {
+  getRoleDashboard,
+  savePostLoginRedirect,
+  peekPostLoginRedirect,
+  clearPostLoginRedirect,
+} from './utils/helpers';
 import { pingServer } from './api';
 
 import AppLayout from './components/layout/AppLayout';
@@ -39,7 +44,12 @@ const sessionStoragePersister = createSyncStoragePersister({
 
 function ProtectedRoute({ children, roles, requireReviewer = false }) {
   const { isAuthenticated, user } = useAuthStore();
-  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  const location = useLocation();
+  if (!isAuthenticated) {
+    const requestedPath = `${location.pathname}${location.search}${location.hash}`;
+    const safeTarget = savePostLoginRedirect(requestedPath);
+    return <Navigate to="/login" state={safeTarget ? { from: safeTarget } : undefined} replace />;
+  }
   const isRootAdmin = String(user?.employeeId || '').trim() === '00000';
   if (isRootAdmin && roles && !roles.includes('system_admin')) {
     return <Navigate to="/admin/dashboard" replace />;
@@ -56,7 +66,18 @@ function ProtectedRoute({ children, roles, requireReviewer = false }) {
 
 function PublicRoute({ children }) {
   const { isAuthenticated, user } = useAuthStore();
-  if (isAuthenticated) return <Navigate to={getRoleDashboard(user)} replace />;
+  const location = useLocation();
+  const redirectTarget = isAuthenticated
+    ? (peekPostLoginRedirect(location.state?.from) || getRoleDashboard(user))
+    : null;
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      clearPostLoginRedirect();
+    }
+  }, [isAuthenticated]);
+
+  if (isAuthenticated) return <Navigate to={redirectTarget} replace />;
   return children;
 }
 
