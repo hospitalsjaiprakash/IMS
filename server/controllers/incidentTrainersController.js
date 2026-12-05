@@ -8,7 +8,7 @@ const { recordEvent, linkAttachmentsToEvent, getNextRoundNo } = require('../util
 const { generateLetterPdf } = require('../services/pdfService');
 const { buildEmailDispatchNoticeHtml } = require('../templates/letterHtmlTemplate');
 const { isR2Configured, uploadToR2 } = require('../config/s3');
-const { canUserAccessIncident } = require('../utils/accessControl');
+const { canUserAccessIncident, sanitizeTrainerForUser } = require('../utils/accessControl');
 
 // =============================================
 // GET PERSONAL TRAINER ASSIGNMENTS
@@ -31,7 +31,7 @@ exports.getMyTrainingAssignments = async (req, res) => {
       [req.user.id]
     );
 
-    res.json(result.rows);
+    res.json(result.rows.map((row) => sanitizeTrainerForUser(req.user, row)));
   } catch (error) {
     console.error('[GET /trainers/my-assignments] error:', error);
     res.status(500).json({ error: 'Failed to fetch personal trainer assignments.' });
@@ -96,7 +96,7 @@ exports.getIncidentTrainers = async (req, res) => {
       [id]
     );
 
-    res.json(result.rows);
+    res.json(result.rows.map((row) => sanitizeTrainerForUser(req.user, row)));
   } catch (error) {
     console.error('[GET /incidents/:id/trainers] error:', error);
     res.status(500).json({ error: 'Failed to fetch incident training assignments.' });

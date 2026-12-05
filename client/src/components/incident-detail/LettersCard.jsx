@@ -86,6 +86,7 @@ export default function LettersCard({
     }
   };
 
+  const isPrivileged = ['system_admin', 'imc', 'head_management'].includes(user?.role);
   const isImcLead = Boolean(
     (user?.role === 'imc' && (user?.is_imc_lead || user?.isImcLead)) ||
     user?.role === 'system_admin'
@@ -94,6 +95,11 @@ export default function LettersCard({
     user?.role === 'head_management' ||
     user?.role === 'system_admin'
   );
+
+  // Portal letters are strictly viewable by active Admin, IMC, and Management roles only
+  if (!isPrivileged) {
+    return null;
+  }
 
   const employeeLetters = (letters || []).filter(
     l =>

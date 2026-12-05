@@ -152,6 +152,11 @@ export const useAuthStore = create((set) => ({
         // Best-effort server-side token revocation; always clear local session
       }
     }
+    try {
+      sessionStorage.removeItem('ims_post_login_redirect');
+    } catch {
+      // ignore
+    }
     useAuthStore.getState().clearLocalSession({ broadcast: true });
   },
 

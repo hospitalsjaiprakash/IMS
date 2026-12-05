@@ -1241,6 +1241,19 @@ function renderEventPayload(event, payload, incident) {
 
   if (type === 'LETTERS_APPROVED_DISPATCHED') {
     const letters = Array.isArray(payload.letters) ? payload.letters : [];
+    const isRedacted = Boolean(payload.redacted) || (letters.length === 0 && Boolean(payload.dispatched));
+
+    if (isRedacted) {
+      return (
+        <div className="bg-emerald-50/50 p-2.5 rounded-lg border border-emerald-200 text-xs">
+          <div className="flex items-center gap-1.5 font-bold text-emerald-900">
+            <CheckCircle2 size={13} className="text-emerald-600" />
+            <span>Official letter has been dispatched.</span>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="bg-emerald-50/50 p-2.5 rounded-lg border border-emerald-200 space-y-1.5 text-xs">
         <div className="flex items-center gap-1.5 font-bold text-emerald-900 border-b border-emerald-200 pb-1">

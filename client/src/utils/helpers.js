@@ -385,3 +385,53 @@ export const getApiErrorMessage = (err, fallback = 'Something went wrong. Please
 
 export const isImcUser = (u) => Boolean(u && (u.role === 'imc' || u.is_imc_member || u.is_imc_lead));
 
+export const POST_LOGIN_REDIRECT_KEY = 'ims_post_login_redirect';
+
+/**
+ * Validate a post-login redirect target strictly as an internal relative path
+ * to prevent open-redirect vulnerabilities and login loops.
+ */
+export function getSafeRedirectPath(rawPath) {
+  if (typeof rawPath !== 'string') return null;
+  const trimmed = rawPath.trim();
+  if (!trimmed || !trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return null;
+  }
+  // Reject protocol/control characters
+  if (/[\r\n]/.test(trimmed)) return null;
+  const pathnameOnly = trimmed.split(/[?#]/)[0];
+  if (pathnameOnly === '/login' || pathnameOnly === '/unauthorized' || pathnameOnly === '/') {
+    return null;
+  }
+  return trimmed;
+}
+
+export function savePostLoginRedirect(path) {
+  const safe = getSafeRedirectPath(path);
+  if (!safe) return null;
+  try {
+    sessionStorage.setItem(POST_LOGIN_REDIRECT_KEY, safe);
+  } catch {
+    // ignore storage errors
+  }
+  return safe;
+}
+
+export function peekPostLoginRedirect(stateFrom) {
+  const fromState = getSafeRedirectPath(stateFrom);
+  if (fromState) return fromState;
+  try {
+    return getSafeRedirectPath(sessionStorage.getItem(POST_LOGIN_REDIRECT_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export function clearPostLoginRedirect() {
+  try {
+    sessionStorage.removeItem(POST_LOGIN_REDIRECT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+

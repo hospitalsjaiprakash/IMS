@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { resetQueryCache } from '../utils/queryClient';
+import { savePostLoginRedirect } from '../utils/helpers';
 
 export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 export const UPLOADS_URL = API_BASE_URL.replace(/\/api$/, '/uploads');
@@ -56,6 +57,8 @@ api.interceptors.response.use(
       } catch {
         // ignore
       }
+      const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      savePostLoginRedirect(currentPath);
       window.location.href = '/login';
     }
     return Promise.reject(err);

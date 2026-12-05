@@ -198,58 +198,16 @@ async function getUserManagedDepartmentsForIncident() {
 }
 
 /**
- * Determine whether a non-privileged user may view a specific formal letter record.
- * - Draft/unapproved letters are strictly hidden from non-privileged users.
- * - Approved/dispatched letters are visible to:
- *   1. The letter's recipient (matched by user.id or user.employee_id)
- *   2. The HOD / active reviewer of the letter's recipient department (if assigned on this incident)
+ * Determine whether a non-privileged user may view a specific formal letter record
+ * inside the IMS portal.
+ *
+ * Policy: Formal letters (including employee notices and trainer appointment letters)
+ * are exclusively viewable inside the portal by active privileged roles
+ * (system_admin, imc, head_management). Primary recipients and CC recipients retain
+ * Incident Story access via canUserAccessIncident(), but may not view or download
+ * letters inside the portal.
  */
-function canNonPrivilegedUserViewLetter(user, letter, managedDeptsSet = new Set()) {
-  if (!user || !letter) return false;
-  if (!['approved', 'dispatched'].includes(letter.status)) {
-    return false;
-  }
-
-  const userIdStr = String(user.id || '');
-  const empCodeLower = String(user.employee_id || '').trim().toLowerCase();
-
-  if (letter.employee_id && String(letter.employee_id) === userIdStr) {
-    return true;
-  }
-  if (empCodeLower) {
-    if (String(letter.employee_id || '').trim().toLowerCase() === empCodeLower) return true;
-    if (String(letter.recipient_emp_no || '').trim().toLowerCase() === empCodeLower) return true;
-    if (String(letter.employee_code || '').trim().toLowerCase() === empCodeLower) return true;
-    if (String(letter.user_employee_id || '').trim().toLowerCase() === empCodeLower) return true;
-  }
-
-  // CC recipients on approved/dispatched letters are authorized to view that letter
-  let ccEntries = letter.cc_recipients ?? letter.cc_list ?? [];
-  if (typeof ccEntries === 'string') {
-    try { ccEntries = JSON.parse(ccEntries); } catch (_) { ccEntries = []; }
-  }
-  if (Array.isArray(ccEntries)) {
-    const isCcRecipient = ccEntries.some((cc) => {
-      if (!cc || typeof cc !== 'object') return false;
-      if (cc.user_id && String(cc.user_id) === userIdStr) return true;
-      if (cc.id && String(cc.id) === userIdStr) return true;
-      if (empCodeLower && cc.employee_id && String(cc.employee_id).trim().toLowerCase() === empCodeLower) return true;
-      return false;
-    });
-    if (isCcRecipient) return true;
-  }
-
-  if (managedDeptsSet && managedDeptsSet.size > 0) {
-    const letterDept = String(
-      letter.recipient_department || letter.employee_department || letter.user_department || ''
-    ).trim().toLowerCase();
-    // Fail closed: require a non-empty department match so blank-department letters
-    // are never exposed to unrelated department HODs.
-    if (letterDept && managedDeptsSet.has(letterDept)) {
-      return true;
-    }
-  }
-
+function canNonPrivilegedUserViewLetter() {
   return false;
 }
 
@@ -261,15 +219,170 @@ const INTERNAL_LETTER_EVENT_TYPES = new Set([
   'LETTERS_RETURNED_FOR_REVISION'
 ]);
 
+const INTERNAL_LETTER_AUDIT_ACTIONS = new Set([
+  'LETTER_DRAFTED',
+  'LETTER_REVISED',
+  'LETTER_DELETED',
+  'LETTERS_SUBMITTED_TO_MGMT',
+  'LETTERS_RETURNED_FOR_REVISION'
+]);
+
+const TRAINER_LETTER_CONTENT_FIELDS = [
+  'appointment_letter_id',
+  'letter_reference_number',
+  'letter_date',
+  'letter_subject',
+  'letter_salutation',
+  'letter_body_text',
+  'letter_qr_code_url',
+  'letter_cc_recipients',
+  'letter_status'
+];
+
 /**
- * Filter incident timeline events for non-privileged users so internal draft/revision
- * disciplinary letter metadata is never leaked via GET /api/incidents/:id.
+ * Strip monetary penalty amounts from a responsible employee record for non-privileged users.
+ */
+function sanitizeResponsibleEmployeeForUser(user, emp) {
+  if (isPrivilegedRole(user) || !emp || typeof emp !== 'object') {
+    return emp;
+  }
+  const sanitized = { ...emp };
+  delete sanitized.penalty_amount;
+  delete sanitized.penaltyAmount;
+  delete sanitized.penalty_amount_words;
+  delete sanitized.penaltyAmountWords;
+  return sanitized;
+}
+
+/**
+ * Strip monetary penalty amounts from an incident record (and nested responsible_employees)
+ * for non-privileged users.
+ */
+function sanitizeIncidentForUser(user, incidentRow) {
+  if (isPrivilegedRole(user) || !incidentRow || typeof incidentRow !== 'object') {
+    return incidentRow;
+  }
+  const sanitized = { ...incidentRow };
+  sanitized.penalty_amount = null;
+  sanitized.penalty_amount_words = null;
+  if (Array.isArray(sanitized.responsible_employees)) {
+    sanitized.responsible_employees = sanitized.responsible_employees.map((emp) =>
+      sanitizeResponsibleEmployeeForUser(user, emp)
+    );
+  }
+  if (Array.isArray(sanitized.imc_responsible_employees)) {
+    sanitized.imc_responsible_employees = sanitized.imc_responsible_employees.map((emp) =>
+      sanitizeResponsibleEmployeeForUser(user, emp)
+    );
+  } else if (typeof sanitized.imc_responsible_employees === 'string' && sanitized.imc_responsible_employees.trim()) {
+    try {
+      const parsed = JSON.parse(sanitized.imc_responsible_employees);
+      if (Array.isArray(parsed)) {
+        sanitized.imc_responsible_employees = JSON.stringify(
+          parsed.map((emp) => sanitizeResponsibleEmployeeForUser(user, emp))
+        );
+      }
+    } catch (_) {
+      // keep non-JSON string as-is
+    }
+  }
+  return sanitized;
+}
+
+/**
+ * Strip trainer appointment letter contents & PDF linkage for non-privileged users,
+ * leaving only a boolean indicator that an appointment letter was dispatched.
+ */
+function sanitizeTrainerForUser(user, trainerRow) {
+  if (!trainerRow || typeof trainerRow !== 'object') {
+    return trainerRow;
+  }
+  const letterDispatched = Boolean(
+    trainerRow.appointment_letter_id || trainerRow.letter_reference_number
+  );
+  if (isPrivilegedRole(user)) {
+    return { ...trainerRow, letter_dispatched: letterDispatched };
+  }
+  const sanitized = { ...trainerRow, letter_dispatched: letterDispatched };
+  for (const field of TRAINER_LETTER_CONTENT_FIELDS) {
+    delete sanitized[field];
+  }
+  return sanitized;
+}
+
+/**
+ * Filter/redact incident audit_logs (timelineEvents) for non-privileged users so
+ * internal letter drafting actions and dispatch counts/metadata are never exposed.
+ */
+function sanitizeAuditLogsForUser(user, logs = []) {
+  if (isPrivilegedRole(user) || !Array.isArray(logs)) {
+    return logs;
+  }
+  return logs
+    .filter((entry) => !INTERNAL_LETTER_AUDIT_ACTIONS.has(entry.action))
+    .map((entry) => {
+      if (
+        entry.action === 'LETTERS_DISPATCHED_TRAINING_ACTIVE' ||
+        entry.action === 'LETTERS_DISPATCHED_AND_CLOSED'
+      ) {
+        return { ...entry, details: { dispatched: true } };
+      }
+      return entry;
+    });
+}
+
+function stripPenaltyFieldsFromPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return payload;
+  }
+  const cloned = { ...payload };
+  delete cloned.penalty_amount;
+  delete cloned.penaltyAmount;
+  delete cloned.penalty_amount_words;
+  delete cloned.penaltyAmountWords;
+
+  if (Array.isArray(cloned.responsible_employees)) {
+    cloned.responsible_employees = cloned.responsible_employees.map((emp) =>
+      sanitizeResponsibleEmployeeForUser(null, emp)
+    );
+  }
+  if (Array.isArray(cloned.responsibleEmployees)) {
+    cloned.responsibleEmployees = cloned.responsibleEmployees.map((emp) =>
+      sanitizeResponsibleEmployeeForUser(null, emp)
+    );
+  }
+  return cloned;
+}
+
+/**
+ * Filter and redact incident timeline events for non-privileged users:
+ * - Drops internal draft/revision letter events.
+ * - Redacts LETTERS_APPROVED_DISPATCHED so only a generic dispatch notice is visible.
+ * - Strips monetary penalty amounts and words from all event payloads.
  */
 function filterIncidentEventsForUser(user, events = []) {
   if (isPrivilegedRole(user) || !Array.isArray(events)) {
     return events;
   }
-  return events.filter((ev) => !INTERNAL_LETTER_EVENT_TYPES.has(ev.event_type));
+  return events
+    .filter((ev) => !INTERNAL_LETTER_EVENT_TYPES.has(ev.event_type))
+    .map((ev) => {
+      if (ev.event_type === 'LETTERS_APPROVED_DISPATCHED') {
+        return {
+          ...ev,
+          title: 'Formal Letter Dispatched',
+          summary: 'Official letter has been dispatched.',
+          payload: { dispatched: true, redacted: true }
+        };
+      }
+      if (ev.payload && typeof ev.payload === 'object') {
+        return {
+          ...ev,
+          payload: stripPenaltyFieldsFromPayload(ev.payload)
+        };
+      }
+      return ev;
+    });
 }
 
 module.exports = {
@@ -279,5 +392,9 @@ module.exports = {
   getUserAssignedCategoriesForIncident,
   getUserManagedDepartmentsForIncident,
   canNonPrivilegedUserViewLetter,
+  sanitizeResponsibleEmployeeForUser,
+  sanitizeIncidentForUser,
+  sanitizeTrainerForUser,
+  sanitizeAuditLogsForUser,
   filterIncidentEventsForUser
 };
