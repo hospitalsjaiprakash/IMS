@@ -652,6 +652,7 @@ describe('Batch 2 Workflow Fixes (#8, #9, #10, #11, #12, #13)', () => {
         traineeEmployeeId: regularEmp.employee_id,
         traineeName: regularEmp.full_name,
         trainingTopic: 'Clinical Protocol',
+        allowedDays: 7,
         letterSubject: 'Trainer Appointment — Clinical Protocol',
         letterBody: 'Dear Trainer,\n\nPlease conduct Clinical Protocol training.'
       });

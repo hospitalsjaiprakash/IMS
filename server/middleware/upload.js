@@ -16,6 +16,8 @@ const stageFolderMap = {
   imc_report: 'imc_report',
   formal_letter: 'letters',
   trainer_report: 'trainer',
+  imc_meeting_minutes: 'meetings',
+  letter_followup_evidence: 'letter_followup',
 };
 
 // Helper to build an unguessable S3 key with folder structure: referenceId/folder/filename

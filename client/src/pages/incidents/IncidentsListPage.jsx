@@ -262,6 +262,8 @@ export default function IncidentsListPage() {
     { value: 'with_head_management', label: 'IMC Reviewed - Awaiting Mgmt' },
     { value: 'pending_letter_generation', label: 'Drafting Letter(s)' },
     { value: 'pending_management_letter_approval', label: 'Awaiting Letter Approval' },
+    { value: 'pending_letter_followup', label: 'Awaiting Letter Follow-Up' },
+    { value: 'pending_imc_followup_review', label: 'Awaiting Follow-Up Verification' },
     { value: 'pending_trainer_assignment', label: 'Awaiting Trainer Assignment' },
     { value: 'training_in_progress', label: 'Training in Progress' },
     { value: 'pending_imc_training_review', label: 'Awaiting Training Verification' },
@@ -433,6 +435,7 @@ export default function IncidentsListPage() {
                 title: 'Action / Letters / Training',
                 statusIds: [
                   'pending_letter_generation', 'pending_management_letter_approval',
+                  'pending_letter_followup', 'pending_imc_followup_review',
                   'pending_trainer_assignment', 'training_in_progress',
                   'pending_imc_training_review', 'pending_training',
                 ],

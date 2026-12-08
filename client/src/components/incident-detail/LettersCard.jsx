@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   FileText, Send, CheckCircle, Clock, Trash2, Edit3, Printer,
-  Eye, AlertTriangle, ShieldCheck, Mail, Plus, Users
+  Eye, AlertTriangle, ShieldCheck, Mail, Plus, Users,
+  CalendarClock, UserCheck, RefreshCw, Paperclip, Download, CheckCircle2
 } from 'lucide-react';
 import { Modal, Spinner, Alert, ConfirmDialog } from '../ui';
-import { lettersApi } from '../../api';
-import { getApiErrorMessage } from '../../utils/helpers';
+import { lettersApi, attachmentsApi } from '../../api';
+import { addDaysToIsoDate, diffIsoDaysFromTodayIst, formatDate, getApiErrorMessage, getTodayIstIsoDate } from '../../utils/helpers';
 import HospitalLetterhead from './HospitalLetterhead';
+import ModifyDeadlineModal from './ModifyDeadlineModal';
 import toast from 'react-hot-toast';
 
 export default function LettersCard({
@@ -29,6 +31,18 @@ export default function LettersCard({
   const [loadingPdfId, setLoadingPdfId] = useState(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
+
+  // Follow-up review, rework, deadline modification & Management post-followup closure states
+  const [modifyDeadlineLetter, setModifyDeadlineLetter] = useState(null);
+  const [isModifyingDeadline, setIsModifyingDeadline] = useState(false);
+  const [verifyFollowupLetter, setVerifyFollowupLetter] = useState(null);
+  const [verifyFollowupNotes, setVerifyFollowupNotes] = useState('');
+  const [reworkFollowupLetter, setReworkFollowupLetter] = useState(null);
+  const [reworkFollowupNotes, setReworkFollowupNotes] = useState('');
+  const [reworkNewDays, setReworkNewDays] = useState('');
+  const [isVerifyingFollowup, setIsVerifyingFollowup] = useState(false);
+  const [closeFollowupConfirmOpen, setCloseFollowupConfirmOpen] = useState(false);
+  const [isClosingFollowup, setIsClosingFollowup] = useState(false);
 
   const handleLetterPdf = async (letter, mode = 'view') => {
     if (!letter?.id || !incident?.id) return;
@@ -87,10 +101,8 @@ export default function LettersCard({
   };
 
   const isPrivileged = ['system_admin', 'imc', 'head_management'].includes(user?.role);
-  const isImcLead = Boolean(
-    (user?.role === 'imc' && (user?.is_imc_lead || user?.isImcLead)) ||
-    user?.role === 'system_admin'
-  );
+  const isStrictConvenor = Boolean(user?.role === 'imc' && (user?.is_imc_lead || user?.isImcLead));
+  const isImcLead = Boolean(isStrictConvenor || user?.role === 'system_admin');
   const isMgmtUser = Boolean(
     user?.role === 'head_management' ||
     user?.role === 'system_admin'
@@ -110,6 +122,17 @@ export default function LettersCard({
   const isPendingLetterGeneration = incident?.status === 'pending_letter_generation';
   const isPendingMgmtApproval = incident?.status === 'pending_management_letter_approval';
   const hasTrainingRequirement = Boolean(incident?.needs_training);
+  const followupLetters = employeeLetters.filter((l) => Boolean(l.requires_followup));
+  const hasFollowupLetters = followupLetters.length > 0;
+  const allFollowupLettersVerified =
+    hasFollowupLetters &&
+    followupLetters.every((l) => ['verified_by_imc', 'closed'].includes(l.followup_status));
+  const canMgmtCloseFollowups = Boolean(
+    isMgmtUser &&
+    incident?.status === 'with_head_management' &&
+    allFollowupLettersVerified &&
+    followupLetters.some((l) => l.followup_status === 'verified_by_imc')
+  );
 
   const employeeLetterCounts = employeeLetters.reduce((acc, l) => {
     const key = l.employee_id || l.recipient_name || 'unknown';
@@ -196,6 +219,94 @@ export default function LettersCard({
     }
   };
 
+  const handleModifyFollowupDeadline = async ({ allowedDays, reason }) => {
+    if (!modifyDeadlineLetter) return;
+    setIsModifyingDeadline(true);
+    try {
+      const res = await lettersApi.modifyFollowupDeadline(incident.id, modifyDeadlineLetter.id, {
+        allowedDays,
+        reason,
+      });
+      toast.success(res.data?.message || 'Follow-up deadline updated.');
+      setModifyDeadlineLetter(null);
+      invalidateLetterRelatedQueries();
+      if (onRefetch) onRefetch();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to modify follow-up deadline.'));
+    } finally {
+      setIsModifyingDeadline(false);
+    }
+  };
+
+  const handleVerifyFollowup = async () => {
+    if (!verifyFollowupLetter) return;
+    setIsVerifyingFollowup(true);
+    try {
+      const res = await lettersApi.imcVerifyFollowup(incident.id, verifyFollowupLetter.id, {
+        action: 'VERIFY',
+        reviewNotes: verifyFollowupNotes.trim() || 'Follow-up evidence verified and endorsed by IMC.',
+      });
+      toast.success(res.data?.message || 'Follow-up evidence verified.');
+      setVerifyFollowupLetter(null);
+      setVerifyFollowupNotes('');
+      invalidateLetterRelatedQueries();
+      if (onRefetch) onRefetch();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to verify follow-up evidence.'));
+    } finally {
+      setIsVerifyingFollowup(false);
+    }
+  };
+
+  const handleReworkFollowup = async () => {
+    if (!reworkFollowupLetter) return;
+    if (!reworkFollowupNotes.trim()) {
+      toast.error('Please specify rework remarks.');
+      return;
+    }
+    setIsVerifyingFollowup(true);
+    try {
+      const res = await lettersApi.imcVerifyFollowup(incident.id, reworkFollowupLetter.id, {
+        action: 'REWORK',
+        reviewNotes: reworkFollowupNotes.trim(),
+        newAllowedDays: reworkNewDays.trim() ? Number(reworkNewDays.trim()) : undefined,
+      });
+      toast.success(res.data?.message || 'Returned to employee for rework.');
+      setReworkFollowupLetter(null);
+      setReworkFollowupNotes('');
+      setReworkNewDays('');
+      invalidateLetterRelatedQueries();
+      if (onRefetch) onRefetch();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to request rework.'));
+    } finally {
+      setIsVerifyingFollowup(false);
+    }
+  };
+
+  const handleMgmtCloseFollowups = async () => {
+    setIsClosingFollowup(true);
+    try {
+      const res = await lettersApi.managementCloseFollowups(incident.id, {});
+      toast.success(res.data?.message || 'Incident officially closed.');
+      invalidateLetterRelatedQueries();
+      if (onRefetch) onRefetch();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to close incident.'));
+    } finally {
+      setIsClosingFollowup(false);
+    }
+  };
+
+  const handleDownloadEvidence = async (attId) => {
+    try {
+      const res = await attachmentsApi.getDownloadUrl(attId);
+      if (res.data?.url) window.open(res.data.url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to download follow-up evidence.'));
+    }
+  };
+
   const getTemplateTypeBadge = (letter) => {
     const type = typeof letter === 'string' ? letter : (letter?.template_type || letter?.letter_type || '');
     const customLabel = typeof letter === 'object'
@@ -248,7 +359,7 @@ export default function LettersCard({
 
   return (
     <>
-      <div className="card p-5 border border-indigo-200 bg-white shadow-sm space-y-4">
+      <div id="formal-letters-card" className="card p-5 border border-indigo-200 bg-white shadow-sm space-y-4">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-indigo-100 flex items-center justify-center text-indigo-700">
@@ -338,6 +449,11 @@ export default function LettersCard({
                     Since training is also mandated, this incident will remain active for the Mandatory Training stage after letter dispatch.
                   </span>
                 )}
+                {hasFollowupLetters && (
+                  <span className="block mt-1 text-amber-800 font-semibold">
+                    {followupLetters.length} letter(s) require employee follow-up evidence — this incident will stay open until all follow-ups are submitted and verified.
+                  </span>
+                )}
               </p>
             </div>
 
@@ -350,7 +466,11 @@ export default function LettersCard({
                   className="btn-primary btn-sm text-xs bg-emerald-600 hover:bg-emerald-700 border-emerald-600 flex items-center gap-1.5 shadow-sm"
                 >
                   {isMgmtDeciding ? <Spinner size={12} className="text-white" /> : <Mail size={13} />}
-                  Approve &amp; Dispatch {employeeLetters.length > 1 ? `All ${employeeLetters.length} Letters` : 'Letter'} via Email ({hasTrainingRequirement ? 'Keep Training Active' : 'Close Incident'})
+                  Approve &amp; Dispatch {employeeLetters.length > 1 ? `All ${employeeLetters.length} Letters` : 'Letter'} via Email (
+                  {hasTrainingRequirement || hasFollowupLetters
+                    ? [hasFollowupLetters ? 'Track Follow-Up' : null, hasTrainingRequirement ? 'Keep Training Active' : null].filter(Boolean).join(' & ')
+                    : 'Close Incident'}
+                  )
                 </button>
                 <button
                   type="button"
@@ -519,6 +639,139 @@ export default function LettersCard({
                     <strong>Subject:</strong> {letter.subject}
                   </div>
 
+                  {/* Follow-Up Action Tracking Panel (if follow-up is enabled on this letter) */}
+                  {letter.requires_followup && (() => {
+                    const fuStatus = letter.followup_status || (isApproved ? 'pending' : 'draft');
+                    const daysDiff = isApproved ? diffIsoDaysFromTodayIst(letter.followup_due_date) : null;
+                    const canModifyDays =
+                      isStrictConvenor &&
+                      isApproved &&
+                      ['pending', 'rework_requested'].includes(fuStatus) &&
+                      !['resolved', 'closed', 'withdrawn'].includes(incident?.status);
+                    const isOverdue = isApproved && ['pending', 'rework_requested'].includes(fuStatus) && daysDiff !== null && daysDiff < 0;
+
+                    return (
+                      <div className="p-2.5 rounded-lg bg-amber-50/70 border border-amber-200 space-y-2 text-[11px]">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-amber-900 flex items-center gap-1">
+                              <Clock size={12} className="text-amber-600" />
+                              Follow-Up ({letter.followup_allowed_days}d)
+                            </span>
+                            {isApproved && letter.followup_due_date ? (
+                              <span className="text-slate-700 font-semibold">
+                                Due: {formatDate(letter.followup_due_date)}
+                              </span>
+                            ) : (
+                              <span className="text-amber-700 italic">Starts on Mgmt dispatch</span>
+                            )}
+                            {isOverdue && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-red-600 text-white">
+                                Overdue {Math.abs(daysDiff)}d
+                              </span>
+                            )}
+                            {isApproved && fuStatus === 'submitted' && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                                Evidence Submitted
+                              </span>
+                            )}
+                            {isApproved && fuStatus === 'rework_requested' && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                                Rework Requested
+                              </span>
+                            )}
+                            {isApproved && ['verified_by_imc', 'closed'].includes(fuStatus) && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 inline-flex items-center gap-0.5">
+                                <CheckCircle2 size={10} /> {fuStatus === 'closed' ? 'Closed' : 'Verified by IMC'}
+                              </span>
+                            )}
+                          </div>
+
+                          {canModifyDays && (
+                            <button
+                              type="button"
+                              onClick={() => setModifyDeadlineLetter(letter)}
+                              className="px-2 py-0.5 rounded text-[10px] font-semibold text-indigo-700 bg-white hover:bg-indigo-50 border border-indigo-200 flex items-center gap-1"
+                            >
+                              <CalendarClock size={11} /> Modify Days
+                            </button>
+                          )}
+                        </div>
+
+                        {letter.followup_instructions && (
+                          <p className="text-slate-700">
+                            <strong>Expected:</strong> {letter.followup_instructions}
+                          </p>
+                        )}
+
+                        {(letter.followup_reminder_1_sent_at || letter.followup_reminder_2_sent_at) && (
+                          <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+                            {letter.followup_reminder_1_sent_at && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-semibold">
+                                Reminder 1 Sent ({formatDate(letter.followup_reminder_1_sent_at)})
+                              </span>
+                            )}
+                            {letter.followup_reminder_2_sent_at && (
+                              <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-900 border border-red-300 font-semibold">
+                                Reminder 2 Escalated to Mgmt Office ({formatDate(letter.followup_reminder_2_sent_at)})
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {letter.followup_response_text && (
+                          <div className="bg-white p-2 rounded border border-slate-200 space-y-1.5">
+                            <div className="font-semibold text-slate-800">
+                              Employee Outcome Submission
+                              {letter.followup_submitted_at ? ` (${formatDate(letter.followup_submitted_at)})` : ''}
+                            </div>
+                            <p className="text-slate-700 whitespace-pre-line">{letter.followup_response_text}</p>
+                            {Array.isArray(letter.followup_attachments) && letter.followup_attachments.length > 0 && (
+                              <div className="flex flex-wrap gap-1 pt-1">
+                                {letter.followup_attachments.map((att) => (
+                                  <button
+                                    key={att.id}
+                                    type="button"
+                                    onClick={() => handleDownloadEvidence(att.id)}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-semibold"
+                                  >
+                                    <Paperclip size={10} /> {att.original_filename} <Download size={10} />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {isApproved && fuStatus === 'submitted' && isImcLead && (
+                          <div className="flex items-center gap-1.5 pt-1 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setVerifyFollowupNotes('');
+                                setVerifyFollowupLetter(letter);
+                              }}
+                              className="btn-primary btn-sm text-[11px] py-1 px-2.5 bg-purple-600 hover:bg-purple-700 border-purple-600 flex items-center gap-1"
+                            >
+                              <UserCheck size={12} /> Verify Evidence
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReworkFollowupNotes('');
+                                setReworkNewDays(letter.followup_allowed_days ? String(letter.followup_allowed_days) : '');
+                                setReworkFollowupLetter(letter);
+                              }}
+                              className="btn-secondary btn-sm text-[11px] py-1 px-2.5 text-rose-700 border-rose-200 hover:bg-rose-50 flex items-center gap-1"
+                            >
+                              <RefreshCw size={11} /> Request Rework
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   <div className="flex items-center justify-between pt-1 border-t border-slate-200 text-xs">
                     <div className="flex items-center gap-3">
                       <button
@@ -565,6 +818,27 @@ export default function LettersCard({
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {/* Executive Management Final Closure Banner for Verified Follow-Up Letters */}
+        {canMgmtCloseFollowups && (
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-xs text-emerald-900 space-y-2.5">
+            <p className="font-bold flex items-center gap-1.5 text-emerald-800 text-sm">
+              <CheckCircle2 size={16} className="text-emerald-600" /> All Letter Follow-Up Evidence Verified by IMC
+            </p>
+            <p className="text-emerald-700 text-[11px] leading-relaxed">
+              The IMC Convenor has reviewed and verified all required employee follow-up evidence. Executive Management can now perform final sign-off and officially close this incident.
+            </p>
+            <button
+              type="button"
+              onClick={() => setCloseFollowupConfirmOpen(true)}
+              disabled={isClosingFollowup}
+              className="btn-primary btn-sm text-xs bg-emerald-600 hover:bg-emerald-700 border-emerald-600 flex items-center gap-1.5 shadow-sm"
+            >
+              {isClosingFollowup ? <Spinner size={12} className="text-white" /> : <ShieldCheck size={13} />}
+              Confirm Follow-Up Completion &amp; Officially Close Incident
+            </button>
           </div>
         )}
       </div>
@@ -685,11 +959,136 @@ export default function LettersCard({
         }}
         title="Approve & Dispatch Official Letters"
         message={
-          hasTrainingRequirement
-            ? `Approve all ${employeeLetters.length} drafted letter(s) and dispatch them via email? Because mandatory training is also ordered, the incident will remain active for training completion.`
+          hasTrainingRequirement || hasFollowupLetters
+            ? `Approve all ${employeeLetters.length} drafted letter(s) and dispatch them via email? Because ${[hasFollowupLetters ? 'follow-up evidence tracking' : null, hasTrainingRequirement ? 'mandatory training' : null].filter(Boolean).join(' and ')} ${hasFollowupLetters && hasTrainingRequirement ? 'are' : 'is'} required, the incident will remain active until verified.`
             : `Approve all ${employeeLetters.length} drafted letter(s) and dispatch them via email? This will officially mark the incident as closed.`
         }
         confirmLabel="Approve & Dispatch"
+      />
+
+      {/* Convenor-Only Modify Follow-Up Days Modal */}
+      <ModifyDeadlineModal
+        open={Boolean(modifyDeadlineLetter)}
+        onClose={() => setModifyDeadlineLetter(null)}
+        title="Modify Letter Follow-Up Days Limit"
+        assigneeLabel={modifyDeadlineLetter?.employee_name || modifyDeadlineLetter?.recipient_name || ''}
+        currentAllowedDays={modifyDeadlineLetter?.followup_allowed_days}
+        currentDueDate={modifyDeadlineLetter?.followup_due_date}
+        baseDate={modifyDeadlineLetter?.followup_base_date || modifyDeadlineLetter?.dispatched_at}
+        onSubmit={handleModifyFollowupDeadline}
+        isPending={isModifyingDeadline}
+      />
+
+      {/* IMC Verify Follow-Up Modal */}
+      <Modal
+        open={Boolean(verifyFollowupLetter)}
+        onClose={() => setVerifyFollowupLetter(null)}
+        title="Verify Letter Follow-Up Evidence"
+        size="md"
+        footer={
+          <>
+            <button type="button" onClick={() => setVerifyFollowupLetter(null)} className="btn-secondary text-xs">
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleVerifyFollowup}
+              disabled={isVerifyingFollowup}
+              className="btn-primary text-xs bg-purple-600 hover:bg-purple-700 border-purple-600 flex items-center gap-1.5"
+            >
+              {isVerifyingFollowup ? <Spinner size={12} className="text-white" /> : <ShieldCheck size={13} />}
+              Confirm Verification
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <Alert
+            type="info"
+            message="Confirm that you have reviewed the employee's outcome notes and supporting evidence. Once all required follow-ups (and any training) are verified, the case automatically moves to Executive Management for final closure."
+          />
+          <div>
+            <label className="field-label text-xs">IMC Verification Remarks (Optional)</label>
+            <textarea
+              rows={3}
+              value={verifyFollowupNotes}
+              onChange={(e) => setVerifyFollowupNotes(e.target.value)}
+              className="textarea text-xs"
+              placeholder="Optional quality sign-off remarks..."
+            />
+          </div>
+        </div>
+      </Modal>
+
+      {/* IMC Request Follow-Up Rework Modal (with optional fresh Allowed Days — F3.9 A) */}
+      <Modal
+        open={Boolean(reworkFollowupLetter)}
+        onClose={() => setReworkFollowupLetter(null)}
+        title="Request Rework on Follow-Up Evidence"
+        size="md"
+        footer={
+          <>
+            <button type="button" onClick={() => setReworkFollowupLetter(null)} className="btn-secondary text-xs">
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleReworkFollowup}
+              disabled={isVerifyingFollowup || !reworkFollowupNotes.trim()}
+              className="btn-danger text-xs flex items-center gap-1.5"
+            >
+              {isVerifyingFollowup ? <Spinner size={12} className="text-white" /> : <RefreshCw size={12} />}
+              Return to Employee for Rework
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <Alert
+            type="warning"
+            message="The employee will be notified to resubmit additional or corrected evidence. Enter new Allowed Days below to grant a fresh countdown from today and reset overdue reminders."
+          />
+          <div>
+            <label className="field-label field-required text-xs">Rework Remarks / What Is Missing</label>
+            <textarea
+              rows={3}
+              value={reworkFollowupNotes}
+              onChange={(e) => setReworkFollowupNotes(e.target.value)}
+              className="textarea text-xs"
+              placeholder="Explain what additional documentation or corrective proof is required..."
+            />
+          </div>
+          <div>
+            <label className="field-label text-xs">New Allowed Days from Today (Optional, 1–365)</label>
+            <input
+              type="number"
+              min="1"
+              max="365"
+              value={reworkNewDays}
+              onChange={(e) => setReworkNewDays(e.target.value)}
+              className="input text-xs font-semibold"
+              placeholder="Leave blank to keep existing deadline"
+            />
+            {reworkNewDays.trim() && Number.isInteger(parseInt(reworkNewDays, 10)) && parseInt(reworkNewDays, 10) >= 1 && (
+              <p className="text-[11px] text-emerald-700 mt-1 font-medium">
+                New due date: {formatDate(addDaysToIsoDate(getTodayIstIsoDate(), parseInt(reworkNewDays, 10)))} (resets Reminder 1 &amp; 2)
+              </p>
+            )}
+          </div>
+        </div>
+      </Modal>
+
+      {/* Management Post-Follow-Up Closure ConfirmDialog */}
+      <ConfirmDialog
+        open={closeFollowupConfirmOpen}
+        onClose={() => setCloseFollowupConfirmOpen(false)}
+        onConfirm={() => {
+          setCloseFollowupConfirmOpen(false);
+          handleMgmtCloseFollowups();
+        }}
+        title="Confirm Follow-Up Completion & Close Incident"
+        message={`Confirm that all IMC-verified follow-up actions are complete and officially close incident ${incident?.reference_id}?`}
+        confirmLabel="Confirm & Close"
       />
     </>
   );

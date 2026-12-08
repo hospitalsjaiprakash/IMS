@@ -284,9 +284,70 @@ function getEventVisuals(eventType) {
         ringColor: 'ring-emerald-200',
         cardBg: 'bg-emerald-50/40 border-emerald-200',
       };
+    case 'IMC_MEETING_SCHEDULED':
+    case 'IMC_MEETING_RESCHEDULED':
+    case 'IMC_MEETING_REMINDER_SENT':
+      return {
+        icon: Users,
+        color: 'indigo',
+        badgeBg: 'bg-indigo-600 text-white',
+        ringColor: 'ring-indigo-200',
+        cardBg: 'bg-indigo-50/40 border-indigo-200',
+      };
+    case 'IMC_MEETING_COMPLETED':
+      return {
+        icon: CheckCircle2,
+        color: 'emerald',
+        badgeBg: 'bg-emerald-600 text-white',
+        ringColor: 'ring-emerald-200',
+        cardBg: 'bg-emerald-50/40 border-emerald-200',
+      };
+    case 'IMC_MEETING_CANCELLED':
+      return {
+        icon: AlertCircle,
+        color: 'red',
+        badgeBg: 'bg-rose-600 text-white',
+        ringColor: 'ring-rose-200',
+        cardBg: 'bg-rose-50/40 border-rose-200',
+      };
+    case 'LETTER_FOLLOWUP_SUBMITTED':
+      return {
+        icon: CheckCircle2,
+        color: 'blue',
+        badgeBg: 'bg-blue-600 text-white',
+        ringColor: 'ring-blue-200',
+        cardBg: 'bg-blue-50/40 border-blue-200',
+      };
+    case 'LETTER_FOLLOWUP_VERIFIED':
+      return {
+        icon: ShieldCheck,
+        color: 'emerald',
+        badgeBg: 'bg-emerald-600 text-white',
+        ringColor: 'ring-emerald-200',
+        cardBg: 'bg-emerald-50/40 border-emerald-200',
+      };
+    case 'LETTER_FOLLOWUP_REWORK_REQUESTED':
+    case 'FOLLOWUP_DEADLINE_MODIFIED':
+    case 'FOLLOWUP_REMINDER_1_SENT':
+      return {
+        icon: Bell,
+        color: 'amber',
+        badgeBg: 'bg-amber-600 text-white',
+        ringColor: 'ring-amber-200',
+        cardBg: 'bg-amber-50/40 border-amber-200',
+      };
+    case 'FOLLOWUP_REMINDER_2_ESCALATED':
+      return {
+        icon: AlertTriangle,
+        color: 'red',
+        badgeBg: 'bg-red-600 text-white',
+        ringColor: 'ring-red-200',
+        cardBg: 'bg-red-50/40 border-red-200',
+      };
     case 'FINAL_REPORT_GENERATED':
     case 'INCIDENT_CLOSED':
     case 'MGMT_TRAINING_CLOSED':
+    case 'MGMT_FOLLOWUP_CLOSED':
       return {
         icon: CheckCircle2,
         color: 'emerald',

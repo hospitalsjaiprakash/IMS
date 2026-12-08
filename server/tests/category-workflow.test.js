@@ -814,6 +814,7 @@ describe('Category-Based Feedback & Routing Workflow Tests (TC-01..TC-06)', () =
       .send({
         trainerId: imcMemberUser.id,
         trainingTopic: `Safety Protocol ${tag}`,
+        allowedDays: 7,
         letterSubject: `Trainer Appointment — Safety Protocol ${tag}`,
         letterBody: `Dear Trainer,\n\nYou are appointed to conduct Safety Protocol ${tag}.`,
         traineeIds: [reviewerEmp.id],

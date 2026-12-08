@@ -43,6 +43,37 @@ export const getTodayIstIsoDate = () => {
   return `${get('year')}-${get('month')}-${get('day')}`;
 };
 
+export const addDaysToIsoDate = (baseIso, days) => {
+  const n = parseInt(days, 10);
+  if (Number.isNaN(n)) return '';
+  const cleanBase = typeof baseIso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(baseIso.trim())
+    ? baseIso.trim().slice(0, 10)
+    : getTodayIstIsoDate();
+  const [y, m, d] = cleanBase.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + n));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+};
+
+export const diffIsoDaysFromTodayIst = (dueDateVal) => {
+  if (!dueDateVal) return null;
+  const dueIso = typeof dueDateVal === 'string' ? dueDateVal.slice(0, 10) : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueIso)) return null;
+  const todayIso = getTodayIstIsoDate();
+  const [ya, ma, da] = todayIso.split('-').map(Number);
+  const [yb, mb, db] = dueIso.split('-').map(Number);
+  return Math.round((Date.UTC(yb, mb - 1, db) - Date.UTC(ya, ma - 1, da)) / 86400000);
+};
+
+export const formatHHMM12h = (timeStr) => {
+  if (!timeStr) return '';
+  const [hRaw, mRaw] = String(timeStr).trim().split(':');
+  const h = parseInt(hRaw, 10);
+  if (Number.isNaN(h)) return String(timeStr);
+  const period = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${String(h12).padStart(2, '0')}:${(mRaw || '00').slice(0, 2)} ${period}`;
+};
+
 export const formatTime = (d) => {
   if (!d) return '—';
   try { return format(typeof d === 'string' ? parseISO(d) : d, 'hh:mm a'); } catch { return d; }
@@ -72,6 +103,8 @@ export const getStatusClass = (s) => {
     with_head_management: 'bg-orange-50 text-orange-700 border border-orange-200',
     pending_letter_generation: 'bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold',
     pending_management_letter_approval: 'bg-purple-50 text-purple-700 border border-purple-200 font-semibold',
+    pending_letter_followup: 'bg-amber-50 text-amber-800 border border-amber-200 font-semibold',
+    pending_imc_followup_review: 'bg-purple-50 text-purple-700 border border-purple-200 font-semibold',
     pending_trainer_assignment: 'bg-amber-50 text-amber-700 border border-amber-200 font-semibold',
     training_in_progress: 'bg-blue-50 text-blue-700 border border-blue-200 font-semibold',
     pending_imc_training_review: 'bg-purple-50 text-purple-700 border border-purple-200 font-semibold',
@@ -96,6 +129,8 @@ export const getStatusLabel = (s) => {
     with_head_management: 'IMC Reviewed - Awaiting Mgmt',
     pending_letter_generation: 'Drafting Letter(s)',
     pending_management_letter_approval: 'Awaiting Letter Approval',
+    pending_letter_followup: 'Awaiting Letter Follow-Up',
+    pending_imc_followup_review: 'Awaiting Follow-Up Verification',
     pending_trainer_assignment: 'Awaiting Trainer Assignment',
     training_in_progress: 'Training in Progress',
     pending_imc_training_review: 'Awaiting Training Verification',

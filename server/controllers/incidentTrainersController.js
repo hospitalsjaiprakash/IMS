@@ -1,7 +1,7 @@
 const { query, getClient } = require('../config/database');
 const { auditLog } = require('../middleware/auth');
 const { createNotification } = require('../utils/notifications');
-const { sendEmail } = require('../utils/emailService');
+const { sendEmail, templates } = require('../utils/emailService');
 const { generateIncidentQrCode, getIncidentUrl } = require('../utils/qrCodeService');
 const { formatDate, resolveCcRecipients } = require('../utils/letterTemplates');
 const { recordEvent, linkAttachmentsToEvent, getNextRoundNo } = require('../utils/incidentEvents');
@@ -9,6 +9,16 @@ const { generateLetterPdf } = require('../services/pdfService');
 const { buildEmailDispatchNoticeHtml } = require('../templates/letterHtmlTemplate');
 const { isR2Configured, uploadToR2 } = require('../config/s3');
 const { canUserAccessIncident, sanitizeTrainerForUser } = require('../utils/accessControl');
+const {
+  getIstDateString,
+  toIsoDateOnly,
+  addDaysToIsoDate,
+  formatIsoDateDisplay,
+  isStrictImcConvenor,
+  getActiveImcConvenorRecipients,
+  recalculatePostDispatchIncidentStatus
+} = require('../utils/imcRecipients');
+const { autoCancelOpenMeetingsForIncident, notifyCancelledMeetings } = require('./incidentMeetingsController');
 
 // =============================================
 // GET PERSONAL TRAINER ASSIGNMENTS
@@ -114,7 +124,23 @@ exports.assignTrainer = async (req, res) => {
     const trainerIdInput = req.body.trainerId || req.body.trainer_id;
     const trainingTopic = String(req.body.trainingTopic || req.body.topic || '').trim();
     const trainingInstructions = req.body.trainingInstructions || req.body.instructions || null;
-    const targetDate = req.body.targetDate || req.body.targetCompletionDate || null;
+    const rawAllowedDays = req.body.allowedDays ?? req.body.allowed_days;
+    const parsedAllowedDays = parseInt(String(rawAllowedDays ?? '').trim(), 10);
+    if (
+      rawAllowedDays === undefined ||
+      rawAllowedDays === null ||
+      String(rawAllowedDays).trim() === '' ||
+      !Number.isInteger(parsedAllowedDays) ||
+      parsedAllowedDays < 1 ||
+      parsedAllowedDays > 365
+    ) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: 'Allowed Days to complete training is required and must be a whole number between 1 and 365.'
+      });
+    }
+    const deadlineBaseDate = getIstDateString();
+    const targetDate = addDaysToIsoDate(deadlineBaseDate, parsedAllowedDays);
     const manualSubject = String(req.body.letterSubject || req.body.subject || '').trim();
     const manualBody = String(req.body.letterBody || req.body.bodyText || req.body.bodyContent || '').trim();
     const manualRefNumber = String(req.body.referenceNumber || req.body.refNumber || '').trim();
@@ -295,15 +321,15 @@ exports.assignTrainer = async (req, res) => {
 
     const appointmentLetter = letterRes.rows[0];
 
-    // Insert assignment linked to the appointment letter
+    // Insert assignment linked to the appointment letter (countdown starts immediately upon dispatch)
     const insertRes = await client.query(
       `INSERT INTO incident_trainers (
          incident_id, trainee_employee_id, trainee_name, trainee_department,
          trainee_designation, trainer_id, assigned_by, training_topic,
-         training_instructions, target_date, status, assigned_at,
-         appointment_letter_id
+         training_instructions, target_date, allowed_days, deadline_base_date,
+         status, assigned_at, appointment_letter_id
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'assigned', NOW(), $11)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::date, $11, $12::date, 'assigned', NOW(), $13)
        RETURNING *`,
       [
         id,
@@ -315,7 +341,9 @@ exports.assignTrainer = async (req, res) => {
         req.user.id,
         trainingTopic,
         trainingInstructions || null,
-        targetDate || null,
+        targetDate,
+        parsedAllowedDays,
+        deadlineBaseDate,
         appointmentLetter.id
       ]
     );
@@ -372,6 +400,7 @@ exports.assignTrainer = async (req, res) => {
         },
         topic: trainingTopic,
         instructions: trainingInstructions,
+        allowedDays: parsedAllowedDays,
         targetDate,
         trainees: traineesRoster,
         letterReferenceNumber: letterData.referenceNumber,
@@ -381,12 +410,14 @@ exports.assignTrainer = async (req, res) => {
 
     await client.query('COMMIT');
 
+    const dueDateDisplay = formatIsoDateDisplay(targetDate);
+
     // Notify assigned trainer
     await createNotification(
       trainerId,
       id,
       'Trainer Appointment Letter Dispatched',
-      `You have been appointed as the Designated Trainer for incident ${incident.reference_id} regarding: "${trainingTopic}". Formal Appointment Letter ${letterData.referenceNumber} has been issued.`,
+      `You have been appointed as the Designated Trainer for incident ${incident.reference_id} regarding: "${trainingTopic}". Allowed time limit: ${parsedAllowedDays} day(s) (Due: ${dueDateDisplay}). Formal Appointment Letter ${letterData.referenceNumber} has been issued.`,
       'training_assigned'
     );
 
@@ -424,7 +455,12 @@ exports.assignTrainer = async (req, res) => {
     const trainerEmailHtml = buildEmailDispatchNoticeHtml({
       letter: appointmentLetter,
       incident,
-      portalUrl: incidentUrl
+      portalUrl: incidentUrl,
+      followupInfo: {
+        allowedDays: parsedAllowedDays,
+        dueDateDisplay,
+        instructions: `Conduct mandatory training on "${trainingTopic}" and submit the completion report & signed attendance evidence.`
+      }
     });
 
     const emailAttachments = pdfBuffer ? [
@@ -666,13 +702,14 @@ exports.submitTrainerReport = async (req, res) => {
 
     await client.query('COMMIT');
 
-    // Notify IMC Convenor
-    const imcMembers = await query("SELECT id FROM users WHERE role = 'imc' OR is_imc_lead = TRUE");
-    for (const m of imcMembers.rows) {
+    // Notify IMC Convenor ONLY (with System Admin fallback if zero active Convenors — F2.2 A, F2.3 A)
+    const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+    const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+    for (const m of convenors) {
       await createNotification(
         m.id,
         id,
-        'Training Report Submitted',
+        `${prefix}Training Report Submitted`,
         `Trainer ${req.user.full_name} has submitted the completion report for incident ${incident.reference_id}. Quality review required.`,
         'trainer_report_submitted'
       );
@@ -708,10 +745,13 @@ exports.imcVerifyTraining = async (req, res) => {
   try {
     await client.query('BEGIN');
     const { id } = req.params;
-    const { assignmentId, action, reviewNotes } = req.body; // action: 'VERIFY' | 'REWORK'
+    const { assignmentId, action, reviewNotes, newAllowedDays } = req.body; // action: 'VERIFY' | 'REWORK'
 
     const assignRes = await client.query(
-      `SELECT * FROM incident_trainers WHERE id = $1 AND incident_id = $2`,
+      `SELECT t.*, u.email AS trainer_email, u.full_name AS trainer_name
+       FROM incident_trainers t
+       LEFT JOIN users u ON u.id = t.trainer_id
+       WHERE t.id = $1 AND t.incident_id = $2`,
       [assignmentId, id]
     );
     if (!assignRes.rows.length) {
@@ -724,11 +764,36 @@ exports.imcVerifyTraining = async (req, res) => {
     const refId = incRes.rows[0]?.reference_id || 'Incident';
 
     if (action === 'REWORK') {
+      const cleanNotes = (reviewNotes || 'Additional practical session required.').trim();
+      let updatedDueDate = toIsoDateOnly(assignment.target_date);
+      let updatedAllowedDays = assignment.allowed_days || null;
+      let updatedBaseDate = toIsoDateOnly(assignment.deadline_base_date);
+      let resetReminders = false;
+
+      if (newAllowedDays !== undefined && newAllowedDays !== null && String(newAllowedDays).trim() !== '') {
+        const parsedNewDays = parseInt(String(newAllowedDays).trim(), 10);
+        if (!Number.isInteger(parsedNewDays) || parsedNewDays < 1 || parsedNewDays > 365) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: 'New Allowed Days must be a whole number between 1 and 365.' });
+        }
+        updatedBaseDate = getIstDateString();
+        updatedAllowedDays = parsedNewDays;
+        updatedDueDate = addDaysToIsoDate(updatedBaseDate, parsedNewDays);
+        resetReminders = true;
+      }
+
       await client.query(
         `UPDATE incident_trainers
-         SET status = 'rework_requested', imc_review_notes = $1, updated_at = NOW()
-         WHERE id = $2`,
-        [reviewNotes || 'Additional practical session required.', assignmentId]
+         SET status = 'rework_requested',
+             imc_review_notes = $1,
+             allowed_days = COALESCE($2, allowed_days),
+             deadline_base_date = COALESCE($3::date, deadline_base_date),
+             target_date = COALESCE($4::date, target_date),
+             reminder_1_sent_at = CASE WHEN $5::boolean THEN NULL ELSE reminder_1_sent_at END,
+             reminder_2_sent_at = CASE WHEN $5::boolean THEN NULL ELSE reminder_2_sent_at END,
+             updated_at = NOW()
+         WHERE id = $6`,
+        [cleanNotes, updatedAllowedDays, updatedBaseDate, updatedDueDate, resetReminders, assignmentId]
       );
 
       await client.query(
@@ -741,9 +806,10 @@ exports.imcVerifyTraining = async (req, res) => {
       await client.query(
         `INSERT INTO feedbacks (incident_id, author_id, role, feedback_text, stage)
          VALUES ($1, $2, 'imc', $3, 'training_rework_request')`,
-        [id, req.user.id, `IMC Training Rework Request:\n${(reviewNotes || 'Additional practical session required.').trim()}`]
+        [id, req.user.id, `IMC Training Rework Request:\n${cleanNotes}`]
       );
 
+      const newDueDisplay = updatedDueDate ? formatIsoDateDisplay(updatedDueDate) : null;
       const reworkRound = await getNextRoundNo(client, id, 'TRAINING_REWORK_REQUESTED');
       await recordEvent(client, {
         incidentId: id,
@@ -753,10 +819,11 @@ exports.imcVerifyTraining = async (req, res) => {
         statusBefore: 'pending_imc_training_review',
         statusAfter: 'training_in_progress',
         title: `Training Rework Requested by IMC (Round ${reworkRound})`,
-        summary: `IMC reviewed training report and requested follow-up / rework. Notes: "${(reviewNotes || 'Additional practical session required.').trim()}"`,
+        summary: `IMC reviewed training report and requested follow-up / rework. Notes: "${cleanNotes}"${resetReminders && newDueDisplay ? ` Revised due date: ${newDueDisplay} (${updatedAllowedDays} day(s)).` : ''}`,
         payload: {
           assignmentId,
-          reviewNotes: (reviewNotes || '').trim()
+          reviewNotes: cleanNotes,
+          ...(resetReminders ? { newAllowedDays: updatedAllowedDays, newDueDate: updatedDueDate } : {})
         }
       });
 
@@ -766,11 +833,29 @@ exports.imcVerifyTraining = async (req, res) => {
         assignment.trainer_id,
         id,
         'Training Rework Requested',
-        `IMC Convenor requested further training review for incident ${refId}: "${reviewNotes || 'Please conduct follow-up demonstration'}".`,
+        `IMC Convenor requested further training review for incident ${refId}: "${cleanNotes}".${resetReminders && newDueDisplay ? ` Revised due date: ${newDueDisplay}.` : ''}`,
         'training_assigned'
       );
 
-      await auditLog(req.user.id, 'IMC_TRAINING_REWORK_REQUESTED', id, { assignmentId, reviewNotes }, req.ip);
+      if (assignment.trainer_email) {
+        sendEmail(
+          assignment.trainer_email,
+          templates.followupReworkRequested({
+            recipientName: assignment.trainer_name || 'Designated Trainer',
+            referenceId: refId,
+            itemLabel: 'Mandatory Training',
+            reworkNotes: cleanNotes,
+            newDueDateDisplay: newDueDisplay,
+            portalUrl: getIncidentUrl(id)
+          })
+        ).catch(() => {});
+      }
+
+      await auditLog(req.user.id, 'IMC_TRAINING_REWORK_REQUESTED', id, {
+        assignmentId,
+        reviewNotes: cleanNotes,
+        newAllowedDays: resetReminders ? updatedAllowedDays : undefined
+      }, req.ip);
 
       if (req.io) {
         req.io.emit('incident_updated', { id });
@@ -788,46 +873,57 @@ exports.imcVerifyTraining = async (req, res) => {
       [reviewNotes || 'Training verified and endorsed by IMC.', req.user.id, assignmentId]
     );
 
-    // Forward to Executive Management
+    // Recalculate next incident status (waits if any follow-up formal letters are still pending!)
+    const nextStatus = await recalculatePostDispatchIncidentStatus(client, id) || 'with_head_management';
     await client.query(
       `UPDATE incidents
-       SET status = 'with_head_management', updated_at = NOW()
-       WHERE id = $1`,
-      [id]
+       SET status = $1, updated_at = NOW()
+       WHERE id = $2`,
+      [nextStatus, id]
     );
 
+    const readyForMgmt = nextStatus === 'with_head_management';
     await recordEvent(client, {
       incidentId: id,
       eventType: 'TRAINING_VERIFIED_BY_IMC',
       actor: req.user,
       statusBefore: 'pending_imc_training_review',
-      statusAfter: 'with_head_management',
-      title: `Training Verified by IMC & Escalated to Management`,
-      summary: `IMC verified satisfactory completion of corrective training for ${assignment.trainee_name || 'trainee'}. Forwarded to Executive Management for final closure.`,
+      statusAfter: nextStatus,
+      title: readyForMgmt
+        ? `Training Verified by IMC & Escalated to Management`
+        : `Training Verified by IMC (Awaiting Letter Follow-Up)`,
+      summary: readyForMgmt
+        ? `IMC verified satisfactory completion of corrective training for ${assignment.trainee_name || 'trainee'}. Forwarded to Executive Management for final closure.`
+        : `IMC verified corrective training for ${assignment.trainee_name || 'trainee'}. Case remains open until pending formal letter follow-up(s) are completed and verified.`,
       payload: {
         assignmentId,
         traineeName: assignment.trainee_name,
-        reviewNotes: (reviewNotes || 'Training verified and endorsed by IMC.').trim()
+        reviewNotes: (reviewNotes || 'Training verified and endorsed by IMC.').trim(),
+        nextStatus
       }
     });
 
     await client.query('COMMIT');
 
-    // Notify Management
-    const mgmtUsers = await query("SELECT id FROM users WHERE role = 'head_management'");
-    for (const mgmt of mgmtUsers.rows) {
-      await createNotification(
-        mgmt.id,
-        id,
-        'Training Verified — Ready for Closure',
-        `Corrective training for incident ${refId} has been completed and verified by IMC. Please perform final review and close the incident.`,
-        'management_action'
+    if (readyForMgmt) {
+      const mgmtUsers = await query(
+        "SELECT id FROM users WHERE (role = 'head_management' OR is_management_member = TRUE) AND is_active = TRUE"
       );
+      for (const mgmt of mgmtUsers.rows) {
+        await createNotification(
+          mgmt.id,
+          id,
+          'Training Verified — Ready for Closure',
+          `Corrective training for incident ${refId} has been completed and verified by IMC. Please perform final review and close the incident.`,
+          'management_action'
+        );
+      }
     }
 
     await auditLog(req.user.id, 'IMC_TRAINING_VERIFIED', id, {
       assignmentId,
-      traineeName: assignment.trainee_name
+      traineeName: assignment.trainee_name,
+      nextStatus
     }, req.ip);
 
     if (req.io) {
@@ -836,7 +932,9 @@ exports.imcVerifyTraining = async (req, res) => {
 
     res.json({
       success: true,
-      message: 'Training verified by IMC and forwarded to Executive Management for closure.'
+      message: readyForMgmt
+        ? 'Training verified by IMC and forwarded to Executive Management for closure.'
+        : 'Training verified by IMC. Incident remains open until pending formal letter follow-up(s) are verified.'
     });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -873,11 +971,36 @@ exports.managementCloseTraining = async (req, res) => {
     }
     const incident = incRes.rows[0];
 
+    // Ensure any required formal letter follow-ups are also IMC-verified before closing
+    const pendingFollowupsRes = await client.query(
+      `SELECT COUNT(*) FROM incident_letters
+       WHERE incident_id = $1
+         AND requires_followup = TRUE
+         AND status IN ('approved', 'dispatched')
+         AND template_type NOT IN ('trainer_appointment', 'trainer_appointment_letter')
+         AND COALESCE(followup_status, 'pending') NOT IN ('verified_by_imc', 'closed')`,
+      [id]
+    );
+    if (parseInt(pendingFollowupsRes.rows[0]?.count || '0', 10) > 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: 'Cannot close incident yet: one or more formal letter follow-up actions are still pending verification.'
+      });
+    }
+
     // Update training assignment status to closed
     await client.query(
       `UPDATE incident_trainers
        SET status = 'closed', updated_at = NOW()
        WHERE incident_id = $1`,
+      [id]
+    );
+
+    // Close any verified follow-up letters as well
+    await client.query(
+      `UPDATE incident_letters
+       SET followup_status = 'closed', updated_at = NOW()
+       WHERE incident_id = $1 AND requires_followup = TRUE AND followup_status = 'verified_by_imc'`,
       [id]
     );
 
@@ -911,9 +1034,25 @@ exports.managementCloseTraining = async (req, res) => {
       }
     });
 
+    const autoCancelledMeetings = await autoCancelOpenMeetingsForIncident(
+      client,
+      id,
+      req.user,
+      'Incident officially closed by Executive Management'
+    );
+
     await client.query('COMMIT');
 
-    // Send notifications to reporter and staff
+    if (autoCancelledMeetings.length > 0) {
+      await notifyCancelledMeetings(
+        incident,
+        autoCancelledMeetings,
+        'Incident officially closed by Executive Management',
+        req.user.full_name || 'Executive Management'
+      ).catch(() => {});
+    }
+
+    // Send notifications to reporter and IMC Convenor ONLY (F2.2 A, F2.3 A)
     await createNotification(
       incident.reporter_id,
       id,
@@ -922,12 +1061,13 @@ exports.managementCloseTraining = async (req, res) => {
       'incident_closed'
     );
 
-    const imcMembers = await query("SELECT id FROM users WHERE role = 'imc' OR is_imc_lead = TRUE");
-    for (const m of imcMembers.rows) {
+    const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+    const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+    for (const m of convenors) {
       await createNotification(
         m.id,
         id,
-        'Incident Closed by Management',
+        `${prefix}Incident Closed by Management`,
         `Management confirmed training completion and officially closed incident ${incident.reference_id}.`,
         'incident_closed'
       );
@@ -949,6 +1089,169 @@ exports.managementCloseTraining = async (req, res) => {
     await client.query('ROLLBACK');
     console.error('[POST /incidents/:id/trainers/management-close] error:', error);
     res.status(500).json({ error: error.message || 'Failed to close incident.' });
+  } finally {
+    client.release();
+  }
+};
+
+// =============================================
+// MODIFY / EXTEND TRAINER ALLOWED DAYS (Strictly IMC Lead / Convenor Only — F3.7 A)
+// =============================================
+exports.modifyTrainerDeadline = async (req, res) => {
+  const client = await getClient();
+  try {
+    if (!isStrictImcConvenor(req.user)) {
+      return res.status(403).json({
+        error: 'Only the IMC Lead / Convenor can modify the allowed days limit.'
+      });
+    }
+
+    const { id, assignmentId } = req.params;
+    const rawDays = req.body.allowedDays ?? req.body.allowed_days;
+    const parsedDays = parseInt(String(rawDays ?? '').trim(), 10);
+    const reason = String(req.body.reason || '').trim();
+
+    if (!Number.isInteger(parsedDays) || parsedDays < 1 || parsedDays > 365) {
+      return res.status(400).json({ error: 'Allowed days must be a whole number between 1 and 365.' });
+    }
+    if (!reason) {
+      return res.status(400).json({ error: 'A reason is required to modify the allowed days limit.' });
+    }
+
+    await client.query('BEGIN');
+
+    const incRes = await client.query('SELECT id, reference_id, status FROM incidents WHERE id = $1', [id]);
+    if (!incRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Incident not found.' });
+    }
+    const incident = incRes.rows[0];
+    if (['resolved', 'closed', 'withdrawn', 'locked'].includes(incident.status)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Cannot modify deadlines on a closed or withdrawn incident.' });
+    }
+
+    const assignRes = await client.query(
+      `SELECT t.*, u.email AS trainer_email, u.full_name AS trainer_name
+       FROM incident_trainers t
+       LEFT JOIN users u ON u.id = t.trainer_id
+       WHERE t.id = $1 AND t.incident_id = $2
+       FOR UPDATE OF t`,
+      [assignmentId, id]
+    );
+    if (!assignRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Training assignment not found.' });
+    }
+    const assignment = assignRes.rows[0];
+    if (!['assigned', 'rework_requested'].includes(assignment.status)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: 'Deadline can only be modified while training submission is pending or rework is requested.'
+      });
+    }
+
+    const todayIst = getIstDateString();
+    const baseDate = toIsoDateOnly(assignment.deadline_base_date || assignment.assigned_at) || todayIst;
+    const oldDueDate = toIsoDateOnly(assignment.target_date);
+    const newDueDate = addDaysToIsoDate(baseDate, parsedDays);
+
+    if (newDueDate < todayIst) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: `New due date (${formatIsoDateDisplay(newDueDate)}) cannot be in the past. Please enter a higher number of allowed days.`
+      });
+    }
+
+    const isExtendedIntoFuture = Boolean(!oldDueDate || newDueDate > oldDueDate);
+
+    const updatedRes = await client.query(
+      `UPDATE incident_trainers
+       SET allowed_days = $1,
+           deadline_base_date = $2::date,
+           target_date = $3::date,
+           deadline_modified_count = COALESCE(deadline_modified_count, 0) + 1,
+           last_deadline_reason = $4,
+           reminder_1_sent_at = CASE WHEN $5::boolean THEN NULL ELSE reminder_1_sent_at END,
+           reminder_2_sent_at = CASE WHEN $5::boolean THEN NULL ELSE reminder_2_sent_at END,
+           updated_at = NOW()
+       WHERE id = $6
+       RETURNING *`,
+      [parsedDays, baseDate, newDueDate, reason, isExtendedIntoFuture, assignmentId]
+    );
+
+    const oldDueDisplay = oldDueDate ? formatIsoDateDisplay(oldDueDate) : 'Not set';
+    const newDueDisplay = formatIsoDateDisplay(newDueDate);
+
+    await recordEvent(client, {
+      incidentId: id,
+      eventType: 'FOLLOWUP_DEADLINE_MODIFIED',
+      actor: req.user,
+      title: 'Training Deadline Modified by IMC Convenor',
+      summary: `IMC Convenor updated training time limit from ${assignment.allowed_days || '—'} day(s) (Due: ${oldDueDisplay}) to ${parsedDays} day(s) (Due: ${newDueDisplay}). Reason: "${reason}"`,
+      payload: {
+        targetType: 'trainer',
+        assignmentId,
+        trainerName: assignment.trainer_name,
+        oldAllowedDays: assignment.allowed_days,
+        newAllowedDays: parsedDays,
+        oldDueDate,
+        newDueDate,
+        reason,
+        remindersReset: isExtendedIntoFuture
+      }
+    });
+
+    await client.query('COMMIT');
+
+    await createNotification(
+      assignment.trainer_id,
+      id,
+      `Training Deadline Updated — ${incident.reference_id}`,
+      `IMC Convenor updated your training submission deadline for incident ${incident.reference_id} to ${newDueDisplay} (${parsedDays} day(s)). Reason: "${reason}".`,
+      'training_assigned'
+    );
+
+    if (assignment.trainer_email) {
+      sendEmail(
+        assignment.trainer_email,
+        templates.followupDeadlineUpdated({
+          recipientName: assignment.trainer_name || 'Designated Trainer',
+          referenceId: incident.reference_id,
+          itemLabel: 'Mandatory Training',
+          oldDueDateDisplay: oldDueDisplay,
+          newDueDateDisplay: newDueDisplay,
+          newAllowedDays: parsedDays,
+          reason,
+          updatedByName: req.user.full_name || 'IMC Convenor',
+          portalUrl: getIncidentUrl(id)
+        })
+      ).catch(() => {});
+    }
+
+    await auditLog(req.user.id, 'TRAINER_DEADLINE_MODIFIED', id, {
+      assignmentId,
+      oldAllowedDays: assignment.allowed_days,
+      newAllowedDays: parsedDays,
+      oldDueDate,
+      newDueDate,
+      reason,
+      remindersReset: isExtendedIntoFuture
+    }, req.ip);
+
+    if (req.io) {
+      req.io.emit('incident_updated', { id });
+    }
+
+    res.json({
+      success: true,
+      message: `Training deadline updated to ${newDueDisplay} (${parsedDays} day(s)).`,
+      assignment: updatedRes.rows[0]
+    });
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    console.error('[PUT /incidents/:id/trainers/:assignmentId/deadline] error:', error);
+    res.status(500).json({ error: error.message || 'Failed to modify training deadline.' });
   } finally {
     client.release();
   }

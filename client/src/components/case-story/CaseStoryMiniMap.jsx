@@ -57,11 +57,12 @@ export default function CaseStoryMiniMap({
       ].includes(status);
 
     const isActionsDone =
-      hasAnyEvent(['LETTERS_APPROVED_DISPATCHED', 'TRAINING_VERIFIED_BY_IMC', 'MGMT_TRAINING_CLOSED']) ||
+      hasAnyEvent(['LETTERS_APPROVED_DISPATCHED', 'LETTER_FOLLOWUP_VERIFIED', 'TRAINING_VERIFIED_BY_IMC', 'MGMT_TRAINING_CLOSED', 'MGMT_FOLLOWUP_CLOSED']) &&
+      !['pending_letter_generation', 'pending_management_letter_approval', 'pending_letter_followup', 'pending_imc_followup_review', 'pending_trainer_assignment', 'training_in_progress', 'pending_imc_training_review'].includes(status) ||
       ['resolved', 'closed'].includes(status);
     const isClosed =
       ['resolved', 'closed'].includes(status) ||
-      hasAnyEvent(['INCIDENT_CLOSED', 'MGMT_TRAINING_CLOSED', 'FINAL_REPORT_GENERATED']);
+      hasAnyEvent(['INCIDENT_CLOSED', 'MGMT_TRAINING_CLOSED', 'MGMT_FOLLOWUP_CLOSED', 'FINAL_REPORT_GENERATED']);
 
     return [
       {
@@ -113,13 +114,15 @@ export default function CaseStoryMiniMap({
         active: [
           'pending_letter_generation',
           'pending_management_letter_approval',
+          'pending_letter_followup',
+          'pending_imc_followup_review',
           'pending_trainer_assignment',
           'training_in_progress',
           'pending_imc_training_review',
           'pending_training',
         ].includes(status),
         eventMatcher: e =>
-          e.event_type.startsWith('LETTER_') || e.event_type.startsWith('LETTERS_') || e.event_type.startsWith('TRAIN'),
+          e.event_type.startsWith('LETTER_') || e.event_type.startsWith('LETTERS_') || e.event_type.startsWith('TRAIN') || e.event_type.startsWith('FOLLOWUP_'),
         icon: GraduationCap,
       },
       {
@@ -128,7 +131,7 @@ export default function CaseStoryMiniMap({
         completed: isClosed,
         active: isClosed,
         eventMatcher: e =>
-          e.event_type === 'INCIDENT_CLOSED' || e.event_type === 'MGMT_TRAINING_CLOSED' || e.event_type === 'FINAL_REPORT_GENERATED',
+          e.event_type === 'INCIDENT_CLOSED' || e.event_type === 'MGMT_TRAINING_CLOSED' || e.event_type === 'MGMT_FOLLOWUP_CLOSED' || e.event_type === 'FINAL_REPORT_GENERATED',
         icon: CheckCircle,
       },
     ];

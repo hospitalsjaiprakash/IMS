@@ -237,7 +237,8 @@ pool.query(`
       'submitted', 'with_hod', 'with_hod_and_imc', 'with_imc', 
       'redirect_requested', 'with_investigator', 'with_imc_review',
       'with_head_management', 'pending_letter_generation',
-      'pending_management_letter_approval', 'pending_trainer_assignment',
+      'pending_management_letter_approval', 'pending_letter_followup',
+      'pending_imc_followup_review', 'pending_trainer_assignment',
       'training_in_progress', 'pending_imc_training_review',
       'pending_imc_report', 'pending_training', 'resolved', 
       'closed', 'withdrawn', 'locked'
