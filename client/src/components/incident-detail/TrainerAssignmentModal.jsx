@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { GraduationCap, CheckSquare, Square, Users, Eye, FileText } from 'lucide-react';
 import { Modal, Spinner, Alert } from '../ui';
 import { trainersApi, lettersApi } from '../../api';
-import { formatDate, getApiErrorMessage } from '../../utils/helpers';
+import { addDaysToIsoDate, formatDate, getApiErrorMessage, getTodayIstIsoDate } from '../../utils/helpers';
 import ResponsibleEmployeePicker from './ResponsibleEmployeePicker';
 import CcEmployeePicker from './CcEmployeePicker';
 import HospitalLetterhead from './HospitalLetterhead';
@@ -20,7 +20,7 @@ export default function TrainerAssignmentModal({
   const [selectedTrainer, setSelectedTrainer] = useState([]);
   const [selectedTraineeIds, setSelectedTraineeIds] = useState([]);
   const [topic, setTopic] = useState('');
-  const [targetDate, setTargetDate] = useState('');
+  const [allowedDays, setAllowedDays] = useState('');
   const [refNumber, setRefNumber] = useState('');
   const [letterDate, setLetterDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [letterSubject, setLetterSubject] = useState('');
@@ -63,7 +63,7 @@ export default function TrainerAssignmentModal({
     if (!show) {
       setSelectedTrainer([]);
       setTopic('');
-      setTargetDate('');
+      setAllowedDays('');
       setRefNumber('');
       setLetterDate(new Date().toISOString().split('T')[0]);
       setLetterSubject('');
@@ -76,7 +76,7 @@ export default function TrainerAssignmentModal({
 
     setActiveTab('editor');
     setTopic('');
-    setTargetDate('');
+    setAllowedDays('');
     setRefNumber('');
     setLetterDate(new Date().toISOString().split('T')[0]);
     setLetterSubject('');
@@ -130,6 +130,11 @@ export default function TrainerAssignmentModal({
       toast.error('Please specify the training topic.');
       return;
     }
+    const parsedAllowedDays = parseInt(String(allowedDays || '').trim(), 10);
+    if (!Number.isInteger(parsedAllowedDays) || parsedAllowedDays < 1 || parsedAllowedDays > 365) {
+      toast.error('Please enter Allowed Days to complete training (1 to 365).');
+      return;
+    }
     if (!letterSubject.trim()) {
       toast.error('Please enter the appointment letter subject.');
       return;
@@ -156,7 +161,7 @@ export default function TrainerAssignmentModal({
       await trainersApi.assignTrainer(incident.id, {
         trainerId,
         trainingTopic: topic.trim(),
-        targetCompletionDate: targetDate || null,
+        allowedDays: parsedAllowedDays,
         referenceNumber: refNumber.trim() || undefined,
         letterDate,
         letterSubject: letterSubject.trim(),
@@ -183,6 +188,9 @@ export default function TrainerAssignmentModal({
   };
 
   const trainerObj = selectedTrainer[0] || {};
+  const parsedDaysPreview = parseInt(String(allowedDays || '').trim(), 10);
+  const validAllowedDays = Number.isInteger(parsedDaysPreview) && parsedDaysPreview >= 1 && parsedDaysPreview <= 365;
+  const calculatedDueIso = validAllowedDays ? addDaysToIsoDate(getTodayIstIsoDate(), parsedDaysPreview) : '';
 
   return (
     <Modal
@@ -211,6 +219,7 @@ export default function TrainerAssignmentModal({
                 isSubmitting ||
                 selectedTrainer.length === 0 ||
                 !topic.trim() ||
+                !validAllowedDays ||
                 !letterSubject.trim() ||
                 !letterBody.trim()
               }
@@ -345,7 +354,7 @@ export default function TrainerAssignmentModal({
               </div>
             )}
 
-            {/* Training Topic & Target Date (Both Start Blank) */}
+            {/* Training Topic & Mandatory Allowed Days (Auto-Calculates Due Date — F3.1 A) */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="md:col-span-2">
                 <label className="field-label field-required text-xs">Training Topic / Module</label>
@@ -358,13 +367,21 @@ export default function TrainerAssignmentModal({
                 />
               </div>
               <div>
-                <label className="field-label text-xs">Target Completion Date</label>
+                <label className="field-label field-required text-xs">Allowed Days to Complete Training</label>
                 <input
-                  type="date"
-                  value={targetDate}
-                  onChange={e => setTargetDate(e.target.value)}
-                  className="input text-xs"
+                  type="number"
+                  min="1"
+                  max="365"
+                  value={allowedDays}
+                  onChange={e => setAllowedDays(e.target.value)}
+                  placeholder="e.g. 7"
+                  className="input text-xs font-semibold"
                 />
+                <span className="text-[10px] mt-1 block font-medium text-indigo-700">
+                  {calculatedDueIso
+                    ? `Due Date: ${formatDate(calculatedDueIso)} (countdown starts on dispatch)`
+                    : 'Enter 1–365 days; due date calculates automatically.'}
+                </span>
               </div>
             </div>
 

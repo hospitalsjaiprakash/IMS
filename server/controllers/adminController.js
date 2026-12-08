@@ -7,6 +7,7 @@ const { isPrivilegedRole } = require('../utils/accessControl');
 const { escapeCsvField } = require('../utils/csvSanitizer');
 const { invalidateSystemConfigCache } = require('../utils/systemConfigCache');
 const { listDepartmentGroupsWithStats } = require('../utils/departmentGroups');
+const { isValidEmail } = require('../utils/emailService');
 
 const SYSTEM_SETTING_SPECS = {
   hod_reminder_1_days: { type: 'number', default: '5', min: 1, max: 30, label: 'Department Feedback 1st Reminder (Days)' },
@@ -18,6 +19,8 @@ const SYSTEM_SETTING_SPECS = {
   mgmt_feedback_days: { type: 'number', default: '7', min: 1, max: 30, label: 'Management Feedback Time Limit (Days)' },
   auto_reminder_days: { type: 'number', default: '2', min: 1, max: 14, label: 'Auto-Reminder Frequency (Days)' },
   otp_validity_minutes: { type: 'number', default: '10', min: 1, max: 60, label: 'OTP Validity Duration (Minutes)' },
+  followup_escalation_grace_days: { type: 'number', default: '3', min: 1, max: 30, label: 'Follow-Up Escalation Grace Period (Days after Reminder 1)' },
+  management_office_emails: { type: 'email_list', default: '', label: 'Management Office Escalation Email(s)' },
   email_notifications_enabled: { type: 'boolean', default: 'true', label: 'Email Notifications' },
   maintenance_mode: { type: 'boolean', default: 'false', label: 'Maintenance Mode' }
 };
@@ -87,6 +90,24 @@ exports.updateSystemConfig = async (req, res) => {
           const canonical = String(parsed);
           sanitizedForAudit[key] = canonical;
           validatedEntries.push([key, canonical]);
+        } else if (spec.type === 'email_list') {
+          const raw = value === null || value === undefined ? '' : String(value).trim();
+          if (!raw) {
+            sanitizedForAudit[key] = '';
+            validatedEntries.push([key, '']);
+          } else {
+            const parts = [...new Set(raw.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean))];
+            const invalid = parts.filter((em) => !isValidEmail(em));
+            if (invalid.length > 0) {
+              const err = new Error(`${spec.label} contains invalid email address(es): ${invalid.join(', ')}`);
+              err.statusCode = 400;
+              err.code = 'INVALID_CONFIG_VALUE';
+              throw err;
+            }
+            const canonical = parts.join(', ');
+            sanitizedForAudit[key] = canonical;
+            validatedEntries.push([key, canonical]);
+          }
         } else if (spec.type === 'boolean') {
           let canonical = null;
           if (value === true || value === 1) {
@@ -106,6 +127,24 @@ exports.updateSystemConfig = async (req, res) => {
           }
           sanitizedForAudit[key] = canonical;
           validatedEntries.push([key, canonical]);
+        } else if (spec.type === 'email_list') {
+          const raw = value === null || value === undefined ? '' : String(value).trim();
+          if (!raw) {
+            sanitizedForAudit[key] = '';
+            validatedEntries.push([key, '']);
+          } else {
+            const parts = [...new Set(raw.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean))];
+            const invalid = parts.filter((em) => !isValidEmail(em));
+            if (invalid.length > 0) {
+              const err = new Error(`${spec.label} contains invalid email address(es): ${invalid.join(', ')}`);
+              err.statusCode = 400;
+              err.code = 'INVALID_CONFIG_VALUE';
+              throw err;
+            }
+            const canonical = parts.join(', ');
+            sanitizedForAudit[key] = canonical;
+            validatedEntries.push([key, canonical]);
+          }
         }
       } else {
         let normalizedVal = value === null || value === undefined ? '' : String(value);

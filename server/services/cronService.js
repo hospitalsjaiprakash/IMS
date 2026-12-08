@@ -2,6 +2,19 @@ const cron = require('node-cron');
 const { query } = require('../config/database');
 const { sendEmail, templates } = require('../utils/emailService');
 const { getRuntimeSystemConfig } = require('../utils/systemConfigCache');
+const { createNotification } = require('../utils/notifications');
+const { recordEvent } = require('../utils/incidentEvents');
+const { getIncidentUrl } = require('../utils/qrCodeService');
+const {
+  getIstDateString,
+  toIsoDateOnly,
+  addDaysToIsoDate,
+  diffIsoDays,
+  formatIsoDateDisplay,
+  formatTimeDisplay,
+  getActiveImcConvenorRecipients,
+  getActiveImcCommitteeRecipients
+} = require('../utils/imcRecipients');
 
 async function processHodEscalations() {
   console.log('[CRON] Starting Category/Department Escalation check...');
@@ -150,12 +163,13 @@ async function processHodEscalations() {
     for (const [incident_id, meta] of updatedIncidents.entries()) {
       const escMsg = `Assigned reviewer for ${meta.scope_name} has not provided feedback on ${meta.reference_id} for ${meta.day}+ days.`;
       if (meta.notifyImc) {
-        const imcRes = await query(`SELECT id, email, full_name FROM users WHERE (role = 'imc' OR is_imc_member = TRUE OR is_imc_lead = TRUE) AND is_active = TRUE`);
-        for (const u of imcRes.rows) {
+        const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+        const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+        for (const u of convenors) {
           await query(`INSERT INTO notifications (user_id, incident_id, title, message, type) VALUES ($1, $2, $3, $4, 'escalation')`,
-            [u.id, incident_id, meta.subject, escMsg]);
+            [u.id, incident_id, `${prefix}${meta.subject}`, escMsg]);
           if (u.email) {
-            sendEmail(u.email, templates.genericAlert(meta.subject, escMsg, u.full_name)).catch(console.error);
+            sendEmail(u.email, templates.genericAlert(`${prefix}${meta.subject}`, escMsg, u.full_name)).catch(console.error);
           }
         }
       }
@@ -203,13 +217,12 @@ async function processHodEscalations() {
     );
 
     if (overdueImcIncidents.length > 0) {
-      const imcUsersRes = await query(
-        `SELECT id, email, full_name FROM users WHERE (role = 'imc' OR is_imc_member = TRUE OR is_imc_lead = TRUE) AND is_active = TRUE`
-      );
+      const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+      const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
       for (const inc of overdueImcIncidents) {
-        const subject = `Overdue IMC Review: Incident ${inc.reference_id}`;
+        const subject = `${prefix}Overdue IMC Review: Incident ${inc.reference_id}`;
         const msg = `Incident ${inc.reference_id} has been awaiting IMC assessment for ${inc.stage_days_elapsed} days (limit: ${imcFeedbackDays} days). Please complete the IMC review.`;
-        for (const u of imcUsersRes.rows) {
+        for (const u of convenors) {
           await query(
             `INSERT INTO notifications (user_id, incident_id, title, message, type) VALUES ($1, $2, $3, $4, 'reminder')`,
             [u.id, inc.incident_id, subject, msg]
@@ -307,7 +320,8 @@ async function checkAndAutoEscalate21Days() {
         WHERE icl.incident_id = $1
       `, [inc.id]);
 
-      const imcRes = await query(`SELECT id, email, full_name FROM users WHERE (role = 'imc' OR is_imc_member = TRUE OR is_imc_lead = TRUE) AND is_active = TRUE`);
+      const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+      const convenorPrefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
       const mgmtRes = await query(`SELECT id, email, full_name FROM users WHERE (role = 'head_management' OR is_management_member = TRUE) AND is_active = TRUE`);
 
       const title = `🔴 Automated Escalation: Incident ${inc.reference_id}`;
@@ -318,9 +332,9 @@ async function checkAndAutoEscalate21Days() {
         if (r.email) sendEmail(r.email, templates.genericAlert(title, msg, r.full_name)).catch(() => {});
       }
 
-      for (const u of imcRes.rows) {
-        await query(`INSERT INTO notifications (user_id, incident_id, title, message, type) VALUES ($1, $2, $3, $4, 'escalation')`, [u.id, inc.id, title, msg]);
-        if (u.email) sendEmail(u.email, templates.genericAlert(title, msg, u.full_name)).catch(() => {});
+      for (const u of convenors) {
+        await query(`INSERT INTO notifications (user_id, incident_id, title, message, type) VALUES ($1, $2, $3, $4, 'escalation')`, [u.id, inc.id, `${convenorPrefix}${title}`, msg]);
+        if (u.email) sendEmail(u.email, templates.genericAlert(`${convenorPrefix}${title}`, msg, u.full_name)).catch(() => {});
       }
 
       for (const m of mgmtRes.rows) {
@@ -375,11 +389,474 @@ async function runWebhookPiiRetention() {
   }
 }
 
-// Start daily escalations cron job (Runs every day at 8:00 AM)
+/**
+ * Feature 1 (F1.5 A): 1-day-before 08:00 AM reminder for upcoming offline IMC Committee meetings.
+ */
+async function processImcMeetingReminders() {
+  try {
+    const todayIst = getIstDateString();
+    const tomorrowIst = addDaysToIsoDate(todayIst, 1);
+
+    const meetingsRes = await query(
+      `SELECT m.*, i.reference_id
+       FROM imc_meetings m
+       JOIN incidents i ON i.id = m.incident_id
+       WHERE m.status IN ('scheduled', 'rescheduled')
+         AND m.meeting_date = $1::date
+         AND m.reminder_1d_sent_at IS NULL
+         AND i.status NOT IN ('resolved', 'closed', 'withdrawn', 'locked')`,
+      [tomorrowIst]
+    );
+
+    if (meetingsRes.rows.length === 0) return { remindedCount: 0 };
+
+    const imcMembers = await getActiveImcCommitteeRecipients(query);
+    let remindedCount = 0;
+
+    for (const mtg of meetingsRes.rows) {
+      // Atomic stamp prevents duplicate sends in multi-worker setups
+      const claimRes = await query(
+        `UPDATE imc_meetings
+         SET reminder_1d_sent_at = NOW(), updated_at = NOW()
+         WHERE id = $1 AND reminder_1d_sent_at IS NULL
+         RETURNING id`,
+        [mtg.id]
+      );
+      if (!claimRes.rows.length) continue;
+
+      const dateDisplay = formatIsoDateDisplay(mtg.meeting_date);
+      const startTimeDisplay = formatTimeDisplay(mtg.start_time);
+      const endTimeDisplay = mtg.end_time ? formatTimeDisplay(mtg.end_time) : '';
+      const timeRange = endTimeDisplay ? `${startTimeDisplay} – ${endTimeDisplay}` : startTimeDisplay;
+      const portalUrl = getIncidentUrl(mtg.incident_id);
+
+      for (const member of imcMembers) {
+        await createNotification(
+          member.id,
+          mtg.incident_id,
+          `Reminder: IMC Meeting #${mtg.meeting_number} Tomorrow — ${mtg.reference_id}`,
+          `Offline IMC Committee Meeting #${mtg.meeting_number} for incident ${mtg.reference_id} is tomorrow (${dateDisplay}, ${timeRange} IST) at ${mtg.venue}. Agenda: ${mtg.agenda}`,
+          'imc_meeting'
+        ).catch(() => {});
+
+        if (member.email) {
+          sendEmail(
+            member.email,
+            templates.imcMeetingReminder(
+              { id: mtg.incident_id, reference_id: mtg.reference_id },
+              member,
+              {
+                meetingNumber: mtg.meeting_number,
+                dateDisplay,
+                startTimeDisplay,
+                endTimeDisplay,
+                venue: mtg.venue,
+                agenda: mtg.agenda
+              },
+              portalUrl
+            )
+          ).catch(() => {});
+        }
+      }
+
+      await recordEvent(query, {
+        incidentId: mtg.incident_id,
+        eventType: 'IMC_MEETING_REMINDER_SENT',
+        actor: { full_name: 'System', role: 'system' },
+        roundNo: mtg.meeting_number,
+        title: `1-Day Meeting Reminder Sent (Meeting #${mtg.meeting_number})`,
+        summary: `Automated 08:00 AM reminder sent to ${imcMembers.length} active IMC Committee member(s) for tomorrow's meeting (${dateDisplay} at ${mtg.venue}).`,
+        payload: {
+          meetingId: mtg.id,
+          meetingNumber: mtg.meeting_number,
+          meetingDate: toIsoDateOnly(mtg.meeting_date),
+          notifiedCount: imcMembers.length
+        },
+        isSystemEvent: true
+      }).catch(() => {});
+
+      remindedCount += 1;
+    }
+
+    return { remindedCount };
+  } catch (error) {
+    console.error('[CRON] Error in processImcMeetingReminders:', error);
+    return { remindedCount: 0 };
+  }
+}
+
+/**
+ * Feature 3 (F3.5 A & F3.6 B): Automated 08:00 AM overdue reminders & Management Office escalation
+ * for BOTH Trainer Assignments and Follow-Up Formal Letters.
+ * - Reminder 1: morning after due date -> Employee / Trainer (Email + In-App)
+ * - Reminder 2: after `followup_escalation_grace_days` (default 3) -> Employee / Trainer (Email + In-App)
+ *               + Management Office (Email ONLY to configured `management_office_emails`, no fallback if blank)
+ *               + IMC Lead / Convenor (In-App alert)
+ * - Stops cleanly after Reminder 2.
+ */
+async function processFollowupReminders() {
+  try {
+    const cfg = await getRuntimeSystemConfig(true);
+    const graceDays = cfg.followup_escalation_grace_days || 3;
+    const mgmtOfficeEmails = Array.isArray(cfg.management_office_email_list)
+      ? cfg.management_office_email_list
+      : [];
+    const todayIst = getIstDateString();
+
+    let reminder1Count = 0;
+    let reminder2Count = 0;
+
+    // ── A. Overdue Trainer Assignments ────────────────────────────────────────
+    const overdueTrainersRes = await query(
+      `SELECT t.*,
+              i.reference_id,
+              u.full_name AS trainer_name,
+              u.employee_id AS trainer_emp_id,
+              u.department AS trainer_department,
+              u.email AS trainer_email,
+              u.is_active AS trainer_active
+       FROM incident_trainers t
+       JOIN incidents i ON i.id = t.incident_id
+       LEFT JOIN users u ON u.id = t.trainer_id
+       WHERE t.status IN ('assigned', 'rework_requested')
+         AND t.target_date IS NOT NULL
+         AND t.target_date < $1::date
+         AND i.status NOT IN ('resolved', 'closed', 'withdrawn', 'locked')
+         AND (t.reminder_1_sent_at IS NULL OR t.reminder_2_sent_at IS NULL)`,
+      [todayIst]
+    );
+
+    for (const tr of overdueTrainersRes.rows) {
+      const dueDateIso = toIsoDateOnly(tr.target_date);
+      const dueDateDisplay = formatIsoDateDisplay(dueDateIso);
+      const overdueDays = Math.max(1, diffIsoDays(dueDateIso, todayIst));
+      const portalUrl = getIncidentUrl(tr.incident_id);
+      const itemLabel = 'Mandatory Training';
+
+      if (!tr.reminder_1_sent_at) {
+        const claim = await query(
+          `UPDATE incident_trainers
+           SET reminder_1_sent_at = NOW(), updated_at = NOW()
+           WHERE id = $1 AND reminder_1_sent_at IS NULL
+           RETURNING id`,
+          [tr.id]
+        );
+        if (!claim.rows.length) continue;
+
+        if (tr.trainer_id && tr.trainer_active !== false) {
+          await createNotification(
+            tr.trainer_id,
+            tr.incident_id,
+            `Overdue Reminder: Training Report Pending — ${tr.reference_id}`,
+            `Your training completion report and attendance evidence for incident ${tr.reference_id} was due on ${dueDateDisplay} (${overdueDays} day(s) overdue). Please submit immediately.`,
+            'reminder'
+          ).catch(() => {});
+        }
+        if (tr.trainer_email) {
+          sendEmail(
+            tr.trainer_email,
+            templates.followupReminder1({
+              recipientName: tr.trainer_name || 'Designated Trainer',
+              referenceId: tr.reference_id,
+              itemLabel,
+              dueDateDisplay,
+              overdueDays,
+              portalUrl
+            })
+          ).catch(() => {});
+        }
+
+        await recordEvent(query, {
+          incidentId: tr.incident_id,
+          eventType: 'FOLLOWUP_REMINDER_1_SENT',
+          actor: { full_name: 'System', role: 'system' },
+          title: 'Overdue Training Reminder 1 Sent',
+          summary: `Automated overdue Reminder 1 sent to Trainer ${tr.trainer_name || 'Staff'} (Due: ${dueDateDisplay}, ${overdueDays} day(s) overdue).`,
+          payload: { targetType: 'trainer', assignmentId: tr.id, dueDate: dueDateIso, overdueDays },
+          isSystemEvent: true
+        }).catch(() => {});
+
+        reminder1Count += 1;
+      } else if (!tr.reminder_2_sent_at) {
+        const r1DateIso = toIsoDateOnly(tr.reminder_1_sent_at);
+        const daysSinceR1 = diffIsoDays(r1DateIso, todayIst);
+        if (daysSinceR1 < graceDays) continue;
+
+        const claim = await query(
+          `UPDATE incident_trainers
+           SET reminder_2_sent_at = NOW(), updated_at = NOW()
+           WHERE id = $1 AND reminder_2_sent_at IS NULL
+           RETURNING id`,
+          [tr.id]
+        );
+        if (!claim.rows.length) continue;
+
+        if (tr.trainer_id && tr.trainer_active !== false) {
+          await createNotification(
+            tr.trainer_id,
+            tr.incident_id,
+            `FINAL ESCALATION: Overdue Training Report — ${tr.reference_id}`,
+            `Your training evidence for incident ${tr.reference_id} (Due: ${dueDateDisplay}) remains unsubmitted and has been escalated to the Management Office.`,
+            'escalation'
+          ).catch(() => {});
+        }
+        if (tr.trainer_email) {
+          sendEmail(
+            tr.trainer_email,
+            templates.followupReminder2Employee({
+              recipientName: tr.trainer_name || 'Designated Trainer',
+              referenceId: tr.reference_id,
+              itemLabel,
+              dueDateDisplay,
+              overdueDays,
+              portalUrl
+            })
+          ).catch(() => {});
+        }
+
+        // F3.6 B: Email ONLY to configured Management Office email(s), no In-App alert to Management users & no fallback if blank
+        if (mgmtOfficeEmails.length > 0) {
+          for (const mgmtEmail of mgmtOfficeEmails) {
+            sendEmail(
+              mgmtEmail,
+              templates.followupReminder2ManagementOffice({
+                referenceId: tr.reference_id,
+                itemLabel,
+                assigneeName: tr.trainer_name || 'Designated Trainer',
+                assigneeEmpId: tr.trainer_emp_id || '',
+                assigneeDepartment: tr.trainer_department || '',
+                dueDateDisplay,
+                overdueDays,
+                allowedDays: tr.allowed_days,
+                portalUrl
+              })
+            ).catch(() => {});
+          }
+        } else {
+          console.warn(`[CRON] Management Office escalation email skipped for trainer assignment ${tr.id} (${tr.reference_id}): management_office_emails is not configured in System Settings.`);
+        }
+
+        // F3.5 A: In-App alert to active IMC Lead / Convenor
+        const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+        const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+        for (const conv of convenors) {
+          await createNotification(
+            conv.id,
+            tr.incident_id,
+            `${prefix}Overdue Training Escalated to Management Office — ${tr.reference_id}`,
+            `Reminder 2 escalation triggered for Trainer ${tr.trainer_name || 'Staff'} on incident ${tr.reference_id} (Due: ${dueDateDisplay}, ${overdueDays} day(s) overdue).`,
+            'escalation'
+          ).catch(() => {});
+        }
+
+        await recordEvent(query, {
+          incidentId: tr.incident_id,
+          eventType: 'FOLLOWUP_REMINDER_2_ESCALATED',
+          actor: { full_name: 'System', role: 'system' },
+          title: 'Overdue Training Escalated to Management Office (Reminder 2)',
+          summary: `Final overdue Reminder 2 sent to Trainer ${tr.trainer_name || 'Staff'}${mgmtOfficeEmails.length > 0 ? ' and Management Office email' : ' (Management Office email not configured)'}.`,
+          payload: {
+            targetType: 'trainer',
+            assignmentId: tr.id,
+            dueDate: dueDateIso,
+            overdueDays,
+            managementOfficeNotified: mgmtOfficeEmails.length > 0
+          },
+          isSystemEvent: true
+        }).catch(() => {});
+
+        reminder2Count += 1;
+      }
+    }
+
+    // ── B. Overdue Follow-Up Formal Letters ───────────────────────────────────
+    const overdueLettersRes = await query(
+      `SELECT l.*,
+              i.reference_id,
+              u.id AS matched_user_id,
+              u.email AS matched_user_email,
+              u.full_name AS matched_user_name,
+              u.is_active AS matched_user_active
+       FROM incident_letters l
+       JOIN incidents i ON i.id = l.incident_id
+       LEFT JOIN LATERAL (
+         SELECT id, email, full_name, is_active
+         FROM users
+         WHERE (id::text = l.employee_id::text
+                OR LOWER(employee_id) = LOWER(COALESCE(NULLIF(TRIM(l.recipient_emp_no), ''), l.employee_id)))
+           AND is_active = TRUE
+         LIMIT 1
+       ) u ON TRUE
+       WHERE l.requires_followup = TRUE
+         AND l.status IN ('approved', 'dispatched')
+         AND l.template_type NOT IN ('trainer_appointment', 'trainer_appointment_letter')
+         AND COALESCE(l.followup_status, 'pending') IN ('pending', 'rework_requested')
+         AND l.followup_due_date IS NOT NULL
+         AND l.followup_due_date < $1::date
+         AND i.status NOT IN ('resolved', 'closed', 'withdrawn', 'locked')
+         AND (l.followup_reminder_1_sent_at IS NULL OR l.followup_reminder_2_sent_at IS NULL)`,
+      [todayIst]
+    );
+
+    for (const ltr of overdueLettersRes.rows) {
+      const dueDateIso = toIsoDateOnly(ltr.followup_due_date);
+      const dueDateDisplay = formatIsoDateDisplay(dueDateIso);
+      const overdueDays = Math.max(1, diffIsoDays(dueDateIso, todayIst));
+      const portalUrl = getIncidentUrl(ltr.incident_id);
+      const itemLabel = 'Formal Directive Follow-Up';
+      const targetEmail = ltr.recipient_email || ltr.matched_user_email || null;
+      const recipientName = ltr.recipient_name || ltr.matched_user_name || 'Staff Member';
+
+      if (!ltr.followup_reminder_1_sent_at) {
+        const claim = await query(
+          `UPDATE incident_letters
+           SET followup_reminder_1_sent_at = NOW(), updated_at = NOW()
+           WHERE id = $1 AND followup_reminder_1_sent_at IS NULL
+           RETURNING id`,
+          [ltr.id]
+        );
+        if (!claim.rows.length) continue;
+
+        if (ltr.matched_user_id) {
+          await createNotification(
+            ltr.matched_user_id,
+            ltr.incident_id,
+            `Overdue Reminder: Follow-Up Evidence Pending — ${ltr.reference_id}`,
+            `Your required follow-up outcome and evidence for incident ${ltr.reference_id} was due on ${dueDateDisplay} (${overdueDays} day(s) overdue). Please submit in IMS immediately.`,
+            'reminder'
+          ).catch(() => {});
+        }
+        if (targetEmail) {
+          sendEmail(
+            targetEmail,
+            templates.followupReminder1({
+              recipientName,
+              referenceId: ltr.reference_id,
+              itemLabel,
+              dueDateDisplay,
+              overdueDays,
+              portalUrl
+            })
+          ).catch(() => {});
+        }
+
+        await recordEvent(query, {
+          incidentId: ltr.incident_id,
+          eventType: 'FOLLOWUP_REMINDER_1_SENT',
+          actor: { full_name: 'System', role: 'system' },
+          title: 'Overdue Follow-Up Reminder 1 Sent',
+          summary: `Automated overdue Reminder 1 sent to ${recipientName} (Due: ${dueDateDisplay}, ${overdueDays} day(s) overdue).`,
+          payload: { targetType: 'letter_followup', letterId: ltr.id, dueDate: dueDateIso, overdueDays },
+          isSystemEvent: true
+        }).catch(() => {});
+
+        reminder1Count += 1;
+      } else if (!ltr.followup_reminder_2_sent_at) {
+        const r1DateIso = toIsoDateOnly(ltr.followup_reminder_1_sent_at);
+        const daysSinceR1 = diffIsoDays(r1DateIso, todayIst);
+        if (daysSinceR1 < graceDays) continue;
+
+        const claim = await query(
+          `UPDATE incident_letters
+           SET followup_reminder_2_sent_at = NOW(), updated_at = NOW()
+           WHERE id = $1 AND followup_reminder_2_sent_at IS NULL
+           RETURNING id`,
+          [ltr.id]
+        );
+        if (!claim.rows.length) continue;
+
+        if (ltr.matched_user_id) {
+          await createNotification(
+            ltr.matched_user_id,
+            ltr.incident_id,
+            `FINAL ESCALATION: Overdue Follow-Up Evidence — ${ltr.reference_id}`,
+            `Your required follow-up evidence for incident ${ltr.reference_id} (Due: ${dueDateDisplay}) remains unsubmitted and has been escalated to the Management Office.`,
+            'escalation'
+          ).catch(() => {});
+        }
+        if (targetEmail) {
+          sendEmail(
+            targetEmail,
+            templates.followupReminder2Employee({
+              recipientName,
+              referenceId: ltr.reference_id,
+              itemLabel,
+              dueDateDisplay,
+              overdueDays,
+              portalUrl
+            })
+          ).catch(() => {});
+        }
+
+        // F3.6 B: Email ONLY to configured Management Office email(s), no In-App alert to Management users & no fallback if blank
+        if (mgmtOfficeEmails.length > 0) {
+          for (const mgmtEmail of mgmtOfficeEmails) {
+            sendEmail(
+              mgmtEmail,
+              templates.followupReminder2ManagementOffice({
+                referenceId: ltr.reference_id,
+                itemLabel,
+                assigneeName: recipientName,
+                assigneeEmpId: ltr.recipient_emp_no || '',
+                assigneeDepartment: ltr.recipient_department || '',
+                dueDateDisplay,
+                overdueDays,
+                allowedDays: ltr.followup_allowed_days,
+                portalUrl
+              })
+            ).catch(() => {});
+          }
+        } else {
+          console.warn(`[CRON] Management Office escalation email skipped for letter ${ltr.id} (${ltr.reference_id}): management_office_emails is not configured in System Settings.`);
+        }
+
+        // F3.5 A: In-App alert to active IMC Lead / Convenor
+        const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+        const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+        for (const conv of convenors) {
+          await createNotification(
+            conv.id,
+            ltr.incident_id,
+            `${prefix}Overdue Follow-Up Escalated to Management Office — ${ltr.reference_id}`,
+            `Reminder 2 escalation triggered for ${recipientName} on incident ${ltr.reference_id} (Due: ${dueDateDisplay}, ${overdueDays} day(s) overdue).`,
+            'escalation'
+          ).catch(() => {});
+        }
+
+        await recordEvent(query, {
+          incidentId: ltr.incident_id,
+          eventType: 'FOLLOWUP_REMINDER_2_ESCALATED',
+          actor: { full_name: 'System', role: 'system' },
+          title: 'Overdue Follow-Up Escalated to Management Office (Reminder 2)',
+          summary: `Final overdue Reminder 2 sent to ${recipientName}${mgmtOfficeEmails.length > 0 ? ' and Management Office email' : ' (Management Office email not configured)'}.`,
+          payload: {
+            targetType: 'letter_followup',
+            letterId: ltr.id,
+            dueDate: dueDateIso,
+            overdueDays,
+            managementOfficeNotified: mgmtOfficeEmails.length > 0
+          },
+          isSystemEvent: true
+        }).catch(() => {});
+
+        reminder2Count += 1;
+      }
+    }
+
+    return { reminder1Count, reminder2Count };
+  } catch (error) {
+    console.error('[CRON] Error in processFollowupReminders:', error);
+    return { reminder1Count: 0, reminder2Count: 0 };
+  }
+}
+
+// Start daily escalations & reminders cron job (Runs every day at 8:00 AM IST)
 cron.schedule('0 8 * * *', () => {
   processHodEscalations();
   checkAndAutoEscalate21Days();
-});
+  processImcMeetingReminders();
+  processFollowupReminders();
+}, { timezone: process.env.APP_TIMEZONE || 'Asia/Kolkata' });
 
 // Nightly webhook PII retention job (Runs every day at 3:00 AM IST)
 cron.schedule('0 3 * * *', () => {
@@ -394,6 +871,13 @@ if (String(process.env.HRMS_CRON_ENABLED || 'true').toLowerCase() !== 'false') {
   });
 }
 
-module.exports = { processHodEscalations, checkAndAutoEscalate21Days, scheduleHrmsDeltaSync, runWebhookPiiRetention };
+module.exports = {
+  processHodEscalations,
+  checkAndAutoEscalate21Days,
+  processImcMeetingReminders,
+  processFollowupReminders,
+  scheduleHrmsDeltaSync,
+  runWebhookPiiRetention
+};
 
 

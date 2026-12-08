@@ -216,7 +216,12 @@ const INTERNAL_LETTER_EVENT_TYPES = new Set([
   'LETTER_REVISED',
   'LETTER_DELETED',
   'LETTERS_SUBMITTED_TO_MGMT',
-  'LETTERS_RETURNED_FOR_REVISION'
+  'LETTERS_RETURNED_FOR_REVISION',
+  'IMC_MEETING_SCHEDULED',
+  'IMC_MEETING_RESCHEDULED',
+  'IMC_MEETING_COMPLETED',
+  'IMC_MEETING_CANCELLED',
+  'IMC_MEETING_REMINDER_SENT'
 ]);
 
 const INTERNAL_LETTER_AUDIT_ACTIONS = new Set([
@@ -224,7 +229,21 @@ const INTERNAL_LETTER_AUDIT_ACTIONS = new Set([
   'LETTER_REVISED',
   'LETTER_DELETED',
   'LETTERS_SUBMITTED_TO_MGMT',
-  'LETTERS_RETURNED_FOR_REVISION'
+  'LETTERS_RETURNED_FOR_REVISION',
+  'IMC_MEETING_SCHEDULED',
+  'IMC_MEETING_RESCHEDULED',
+  'IMC_MEETING_COMPLETED',
+  'IMC_MEETING_CANCELLED'
+]);
+
+const SANITIZED_FOLLOWUP_EVENT_TYPES = new Set([
+  'LETTER_FOLLOWUP_SUBMITTED',
+  'LETTER_FOLLOWUP_VERIFIED',
+  'LETTER_FOLLOWUP_REWORK_REQUESTED',
+  'FOLLOWUP_DEADLINE_MODIFIED',
+  'FOLLOWUP_REMINDER_1_SENT',
+  'FOLLOWUP_REMINDER_2_ESCALATED',
+  'MGMT_FOLLOWUP_CLOSED'
 ]);
 
 const TRAINER_LETTER_CONTENT_FIELDS = [
@@ -373,6 +392,21 @@ function filterIncidentEventsForUser(user, events = []) {
           title: 'Formal Letter Dispatched',
           summary: 'Official letter has been dispatched.',
           payload: { dispatched: true, redacted: true }
+        };
+      }
+      if (SANITIZED_FOLLOWUP_EVENT_TYPES.has(ev.event_type) && ev.payload && typeof ev.payload === 'object') {
+        const cleaned = stripPenaltyFieldsFromPayload(ev.payload);
+        delete cleaned.referenceNumber;
+        delete cleaned.reference_number;
+        delete cleaned.subject;
+        delete cleaned.letterSubject;
+        delete cleaned.templateType;
+        delete cleaned.template_type;
+        delete cleaned.bodyText;
+        delete cleaned.body_text;
+        return {
+          ...ev,
+          payload: cleaned
         };
       }
       if (ev.payload && typeof ev.payload === 'object') {

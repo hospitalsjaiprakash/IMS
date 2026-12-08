@@ -4,6 +4,8 @@ const { createNotification } = require('../utils/notifications');
 const { sendEmail, templates } = require('../utils/emailService');
 const { recordEvent, getNextRoundNo } = require('../utils/incidentEvents');
 const { isPrivilegedRole, getUserAssignedCategoriesForIncident } = require('../utils/accessControl');
+const { getActiveImcConvenorRecipients } = require('../utils/imcRecipients');
+const { autoCancelOpenMeetingsForIncident, notifyCancelledMeetings } = require('./incidentMeetingsController');
 const bcrypt = require('bcryptjs');
 
 function formatProposedOutcome(outcome) {
@@ -249,12 +251,11 @@ exports.submitHodFeedback = async (req, res) => {
     await client.query('COMMIT');
 
     if (redirectToImc || (allResponded && !isRedirectPending)) {
-      const imcMembers = await query(
-        "SELECT id, email, full_name FROM users WHERE (role = 'imc' OR is_imc_member = TRUE OR is_imc_lead = TRUE) AND is_active = TRUE"
-      );
-      for (const member of imcMembers.rows) {
+      const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+      const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+      for (const member of convenors) {
         await createNotification(member.id, id,
-          'Incident Ready for IMC Review',
+          `${prefix}Incident Ready for IMC Review`,
           `Incident ${incident.reference_id} is now in the IMC queue (all assigned category reviews complete).`,
           'incident_to_imc'
         );
@@ -816,9 +817,10 @@ exports.submitManagementAction = async (req, res) => {
       await client.query('COMMIT');
       await auditLog(req.user.id, 'MANAGEMENT_RETURNED', id, { decision, nextStatus }, req.ip);
 
-      const imcMembers = await query("SELECT id, email FROM users WHERE role = 'imc' OR is_imc_member = TRUE OR is_imc_lead = TRUE");
-      for (const member of imcMembers.rows) {
-        await createNotification(member.id, id, 'Incident Reverted by Management', `Management returned incident for ${decision === 'DISAGREE_REINVESTIGATE' ? 're-investigation' : 'revised feedback'}.`, 'management_action');
+      const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+      const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+      for (const member of convenors) {
+        await createNotification(member.id, id, `${prefix}Incident Reverted by Management`, `Management returned incident for ${decision === 'DISAGREE_REINVESTIGATE' ? 're-investigation' : 'revised feedback'}.`, 'management_action');
       }
 
       if (req.io) {
@@ -963,25 +965,38 @@ exports.submitManagementAction = async (req, res) => {
       ['verified', 'verified_by_imc', 'closed'].includes(t.status)
     );
 
-    // Check if letters exist and are resolved/approved
+    // Check if letters exist and are resolved/approved (and whether any follow-up letters exist & are IMC-verified)
     const lettersCheck = await client.query(
-      `SELECT id, status FROM incident_letters WHERE incident_id = $1`,
+      `SELECT id, status, requires_followup, followup_status
+       FROM incident_letters
+       WHERE incident_id = $1
+         AND template_type NOT IN ('trainer_appointment', 'trainer_appointment_letter')`,
       [id]
     );
     const hasExistingLetters = lettersCheck.rows.length > 0;
     const allExistingLettersApproved = !hasExistingLetters || lettersCheck.rows.every(l =>
-      ['mgmt_approved', 'sent_to_employee', 'acknowledged', 'closed'].includes(l.status)
+      ['approved', 'dispatched', 'mgmt_approved', 'sent_to_employee', 'acknowledged', 'closed'].includes(l.status)
+    );
+    const followupLetters = lettersCheck.rows.filter(l => l.requires_followup === true);
+    const hasFollowupLetters = followupLetters.length > 0;
+    const allFollowupLettersVerified = !hasFollowupLetters || followupLetters.every(l =>
+      ['verified_by_imc', 'closed'].includes(l.followup_status)
     );
 
-    const isPostActionClosure = (hasExistingTrainers && allExistingTrainersVerified && allExistingLettersApproved);
+    const isPostActionClosure =
+      ((hasExistingTrainers && allExistingTrainersVerified) || (hasFollowupLetters && allFollowupLettersVerified)) &&
+      (!hasExistingTrainers || allExistingTrainersVerified) &&
+      allExistingLettersApproved &&
+      allFollowupLettersVerified;
 
     let nextStatus = 'closed';
     let returnMessage = 'Management agreed with IMC. Incident has been officially CLOSED.';
+    let autoCancelledMeetings = [];
 
     if (isPostActionClosure && decision === 'AGREE') {
-      // POST-TRAINING / POST-DISCIPLINARY SIGN-OFF BY MANAGEMENT -> CLOSE
+      // POST-TRAINING / POST-FOLLOW-UP SIGN-OFF BY MANAGEMENT -> CLOSE
       nextStatus = 'closed';
-      returnMessage = 'Executive Management signed off on completed training and disciplinary outcomes. Incident officially CLOSED.';
+      returnMessage = 'Executive Management signed off on completed actions and outcomes. Incident officially CLOSED.';
 
       await client.query(
         `UPDATE incidents
@@ -997,28 +1012,43 @@ exports.submitManagementAction = async (req, res) => {
       );
 
       await client.query(
+        `UPDATE incident_letters
+         SET followup_status = 'closed', updated_at = NOW()
+         WHERE incident_id = $1 AND requires_followup = TRUE AND followup_status = 'verified_by_imc'`,
+        [id]
+      );
+
+      await client.query(
         `UPDATE incident_responsible_employees 
          SET training_completed = TRUE, training_verified_by = $1, training_verified_at = NOW() 
          WHERE incident_id = $2`,
         [req.user.id, id]
       );
 
-      // Notify reporter & committee
+      autoCancelledMeetings = await autoCancelOpenMeetingsForIncident(
+        client,
+        id,
+        req.user,
+        'Incident officially closed by Executive Management'
+      );
+
+      // Notify reporter & IMC Convenor ONLY
       await createNotification(
         incident.reporter_id,
         id,
         'Incident Concluded & Closed',
-        `Corrective training was successfully delivered and verified. Incident ${incident.reference_id} has been officially closed by Management.`,
+        `Required corrective actions were successfully completed and verified. Incident ${incident.reference_id} has been officially closed by Management.`,
         'incident_closed'
       );
 
-      const imcMembers = await query("SELECT id, email FROM users WHERE role = 'imc' OR is_imc_member = TRUE OR is_imc_lead = TRUE");
-      for (const member of imcMembers.rows) {
+      const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+      const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+      for (const member of convenors) {
         await createNotification(
           member.id,
           id,
-          'Incident Closed by Management',
-          `Management confirmed training completion and officially closed incident ${incident.reference_id}.`,
+          `${prefix}Incident Closed by Management`,
+          `Management confirmed action completion and officially closed incident ${incident.reference_id}.`,
           'incident_closed'
         );
       }
@@ -1037,12 +1067,13 @@ exports.submitManagementAction = async (req, res) => {
         [nextStatus, decision, notes, isTrainingOutcome ? true : false, id]
       );
 
-      const imcMembers = await query("SELECT id, email FROM users WHERE role = 'imc' OR is_imc_member = TRUE OR is_imc_lead = TRUE");
-      for (const member of imcMembers.rows) {
+      const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+      const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+      for (const member of convenors) {
         await createNotification(
           member.id,
           id,
-          isTrainingOutcome ? 'Draft Letter(s) & Assign Trainer Required' : 'Draft Formal Letter(s) Required',
+          `${prefix}${isTrainingOutcome ? 'Draft Letter(s) & Assign Trainer Required' : 'Draft Formal Letter(s) Required'}`,
           isTrainingOutcome
             ? `Management approved the proposed outcome for incident ${incident.reference_id}. Please draft the employee letter(s) and assign a dedicated trainer.`
             : `Management approved the proposed outcome for incident ${incident.reference_id}. Please draft the letter(s) for the involved employee(s).`,
@@ -1063,12 +1094,13 @@ exports.submitManagementAction = async (req, res) => {
         [nextStatus, decision, notes, id]
       );
 
-      const imcMembers = await query("SELECT id, email FROM users WHERE role = 'imc' OR is_imc_member = TRUE OR is_imc_lead = TRUE");
-      for (const member of imcMembers.rows) {
+      const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+      const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+      for (const member of convenors) {
         await createNotification(
           member.id,
           id,
-          'Assign Trainer Required',
+          `${prefix}Assign Trainer Required`,
           `Management approved the training mandate for incident ${incident.reference_id}. Please assign a dedicated trainer.`,
           'management_action'
         );
@@ -1087,7 +1119,14 @@ exports.submitManagementAction = async (req, res) => {
         [decision, notes, id]
       );
 
-      // Notify reporter & committee
+      autoCancelledMeetings = await autoCancelOpenMeetingsForIncident(
+        client,
+        id,
+        req.user,
+        'Incident officially closed by Executive Management'
+      );
+
+      // Notify reporter & IMC Convenor ONLY
       await createNotification(
         incident.reporter_id,
         id,
@@ -1096,12 +1135,13 @@ exports.submitManagementAction = async (req, res) => {
         'incident_closed'
       );
 
-      const imcMembers = await query("SELECT id, email FROM users WHERE role = 'imc' OR is_imc_member = TRUE OR is_imc_lead = TRUE");
-      for (const member of imcMembers.rows) {
+      const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+      const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+      for (const member of convenors) {
         await createNotification(
           member.id,
           id,
-          'Incident Closed by Management',
+          `${prefix}Incident Closed by Management`,
           `Incident ${incident.reference_id} has been concluded and officially closed by Management.`,
           'incident_closed'
         );
@@ -1153,6 +1193,14 @@ exports.submitManagementAction = async (req, res) => {
     }
 
     await client.query('COMMIT');
+    if (autoCancelledMeetings.length > 0) {
+      await notifyCancelledMeetings(
+        incident,
+        autoCancelledMeetings,
+        'Incident officially closed by Executive Management',
+        req.user.full_name || 'Executive Management'
+      ).catch(() => {});
+    }
     await auditLog(req.user.id, 'MANAGEMENT_DECISION', id, { decision, nextStatus }, req.ip);
 
     if (req.io) {
@@ -1307,8 +1355,23 @@ exports.closeIncident = async (req, res) => {
       payload: {}
     });
 
-    const inc = await query(`SELECT reporter_id, reference_id FROM incidents WHERE id = $1`, [id]);
+    const inc = await query(`SELECT id, reporter_id, reference_id FROM incidents WHERE id = $1`, [id]);
     const incident = inc.rows[0];
+
+    const autoCancelled = await autoCancelOpenMeetingsForIncident(
+      query,
+      id,
+      req.user,
+      'Incident officially closed'
+    );
+    if (autoCancelled.length > 0 && incident) {
+      await notifyCancelledMeetings(
+        incident,
+        autoCancelled,
+        'Incident officially closed',
+        req.user.full_name || 'IMC Convenor'
+      ).catch(() => {});
+    }
 
     await createNotification(incident.reporter_id, id, 'Incident Closed', `Incident ${incident.reference_id} has been officially closed.`, 'incident_closed');
     
@@ -1514,15 +1577,14 @@ exports.submitInvestigatorReport = async (req, res) => {
     const incRes = await query('SELECT reference_id FROM incidents WHERE id = $1', [id]);
     const refId = incRes.rows[0]?.reference_id || id;
 
-    // Notify IMC Convenor
-    const convenorRes = await query(
-      `SELECT id, email, full_name FROM users WHERE is_imc_lead = TRUE OR (role = 'imc' AND is_imc_lead = TRUE) OR is_system_admin = TRUE`
-    );
-    for (const member of convenorRes.rows) {
+    // Notify IMC Convenor (with System Admin fallback if zero active Convenors)
+    const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+    const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+    for (const member of convenors) {
       await createNotification(
         member.id,
         id,
-        'Joint Investigation Report Submitted',
+        `${prefix}Joint Investigation Report Submitted`,
         `Joint investigation report for incident ${refId} has been submitted by ${req.user.full_name} on behalf of the panel. Ready for your review and satisfaction assessment.`,
         'investigator_report_submitted'
       );

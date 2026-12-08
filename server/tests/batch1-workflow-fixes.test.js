@@ -333,6 +333,7 @@ describe('Batch 1 High-Impact Workflow Fixes (#1, #3, #4, #5, #6)', () => {
         trainerId: imcMemberUser.id,
         trainingTopic: `SOP Refresher ${tag}`,
         trainingInstructions: `Hands-on check ${tag}`,
+        allowedDays: 7,
         letterSubject: `Trainer Appointment — SOP Refresher ${tag}`,
         letterBody: `Dear Trainer,\n\nPlease conduct the SOP Refresher ${tag} session.`,
         traineeIds: [reviewerEmp.id],

@@ -1,11 +1,11 @@
 const { query, getClient } = require('../config/database');
 const { auditLog } = require('../middleware/auth');
 const { createNotification } = require('../utils/notifications');
-const { sendEmail } = require('../utils/emailService');
+const { sendEmail, templates } = require('../utils/emailService');
 const { generateIncidentQrCode, getIncidentUrl } = require('../utils/qrCodeService');
 const { formatDate, resolveCcRecipients, formatCcEntryDisplay } = require('../utils/letterTemplates');
 const { numberToWords } = require('../utils/numberToWords');
-const { recordEvent, recordLetterVersion, getNextRoundNo } = require('../utils/incidentEvents');
+const { recordEvent, linkAttachmentsToEvent, recordLetterVersion, getNextRoundNo } = require('../utils/incidentEvents');
 const { generateLetterPdf } = require('../services/pdfService');
 const { buildEmailDispatchNoticeHtml } = require('../templates/letterHtmlTemplate');
 const { isR2Configured, uploadToR2, downloadFromR2 } = require('../config/s3');
@@ -13,6 +13,17 @@ const {
   isPrivilegedRole,
   canUserAccessIncident
 } = require('../utils/accessControl');
+const {
+  getIstDateString,
+  toIsoDateOnly,
+  addDaysToIsoDate,
+  formatIsoDateDisplay,
+  isStrictImcConvenor,
+  getActiveImcConvenorRecipients,
+  isPrimaryLetterRecipient,
+  recalculatePostDispatchIncidentStatus
+} = require('../utils/imcRecipients');
+const { autoCancelOpenMeetingsForIncident, notifyCancelledMeetings } = require('./incidentMeetingsController');
 
 /**
  * Helper to normalize template keys between frontend and database check constraints
@@ -90,13 +101,35 @@ exports.getIncidentLetters = async (req, res) => {
               l.qr_code_url as qr_code_data,
               u_recip.employee_id as user_employee_id,
               u_recip.department as user_department,
+              (u_recip.password_hash IS NOT NULL) as recipient_is_registered,
               u_draft.full_name as drafted_by_name,
-              u_app.full_name as approved_by_name
+              u_app.full_name as approved_by_name,
+              u_fsub.full_name as followup_submitted_by_name,
+              u_fver.full_name as followup_verified_by_name,
+              COALESCE(
+                (
+                  SELECT json_agg(
+                    json_build_object(
+                      'id', a_fu.id,
+                      'original_filename', a_fu.original_filename,
+                      'stored_filename', a_fu.stored_filename,
+                      'file_size', a_fu.file_size,
+                      'mime_type', a_fu.mime_type,
+                      'created_at', a_fu.created_at
+                    ) ORDER BY a_fu.created_at ASC
+                  )
+                  FROM attachments a_fu
+                  WHERE a_fu.letter_id = l.id AND a_fu.stage = 'letter_followup_evidence'
+                ),
+                '[]'::json
+              ) as followup_attachments
        FROM incident_letters l
        LEFT JOIN letter_templates lt ON lt.id = l.template_id
        LEFT JOIN users u_draft ON u_draft.id = l.drafted_by
        LEFT JOIN users u_app ON u_app.id = l.approved_by
-       LEFT JOIN users u_recip ON u_recip.id::text = l.employee_id::text OR u_recip.id::text = l.recipient_emp_no
+       LEFT JOIN users u_fsub ON u_fsub.id = l.followup_submitted_by
+       LEFT JOIN users u_fver ON u_fver.id = l.followup_verified_by
+       LEFT JOIN users u_recip ON u_recip.id::text = l.employee_id::text OR u_recip.id::text = l.recipient_emp_no OR LOWER(u_recip.employee_id) = LOWER(l.recipient_emp_no)
        WHERE l.incident_id = $1 
          AND l.template_type NOT IN ('trainer_appointment', 'trainer_appointment_letter')
        ORDER BY l.created_at ASC`,
@@ -248,6 +281,19 @@ exports.getLetterTemplateDefaults = async (req, res) => {
       return res.status(404).json({ error: 'Employee not found.' });
     }
 
+    // Check whether recipient has activated their IMS account (password_hash IS NOT NULL)
+    let recipientIsRegistered = false;
+    const regRes = await query(
+      `SELECT (password_hash IS NOT NULL) AS is_registered
+       FROM users
+       WHERE id::text = $1 OR LOWER(employee_id) = LOWER($2)
+       LIMIT 1`,
+      [String(employeeId), String(emp.employee_id || employeeId)]
+    );
+    if (regRes.rows.length > 0) {
+      recipientIsRegistered = Boolean(regRes.rows[0].is_registered);
+    }
+
     // Calculate sequential reference number for current year
     const currentYear = new Date().getFullYear();
     const countRes = isTrainerCategory
@@ -279,6 +325,7 @@ exports.getLetterTemplateDefaults = async (req, res) => {
       recipientDepartment: emp.department || '',
       recipientDesignation: emp.designation || '',
       recipientEmail: emp.email || '',
+      recipientIsRegistered,
       subject: '',
       salutation: '',
       bodyText: '',
@@ -322,8 +369,39 @@ exports.saveLetterDraft = async (req, res) => {
       penaltyAmount,
       penaltyAmountWords,
       ccRecipients,
-      ccList
+      ccList,
+      requiresFollowup,
+      requires_followup,
+      followupAllowedDays,
+      followup_allowed_days,
+      followupInstructions,
+      followup_instructions
     } = req.body;
+
+    const finalRequiresFollowup = Boolean(
+      requiresFollowup === true ||
+      requiresFollowup === 'true' ||
+      requires_followup === true ||
+      requires_followup === 'true'
+    );
+    const rawFollowupDays = followupAllowedDays ?? followup_allowed_days;
+    let finalFollowupDays = null;
+    let finalFollowupInstructions = null;
+
+    if (finalRequiresFollowup) {
+      const parsedDays = parseInt(String(rawFollowupDays ?? '').trim(), 10);
+      if (!Number.isInteger(parsedDays) || parsedDays < 1 || parsedDays > 365) {
+        return res.status(400).json({
+          error: 'When Follow-Up Action is required, Allowed Days must be a whole number between 1 and 365.'
+        });
+      }
+      finalFollowupDays = parsedDays;
+      const cleanInstr = String(followupInstructions ?? followup_instructions ?? '').trim();
+      if (cleanInstr.length > 500) {
+        return res.status(400).json({ error: 'Action Expected instructions cannot exceed 500 characters.' });
+      }
+      finalFollowupInstructions = cleanInstr || null;
+    }
 
     const finalTemplateType = normalizeTemplateType(templateType || letterType);
     const finalRefNumber = referenceNumber || refNumber || `JPHRC/IMC/${new Date().getFullYear()}/001`;
@@ -418,6 +496,9 @@ exports.saveLetterDraft = async (req, res) => {
              recipient_department = CASE WHEN $18::boolean THEN $13 ELSE COALESCE($13, recipient_department) END,
              recipient_designation = CASE WHEN $19::boolean THEN $14 ELSE COALESCE($14, recipient_designation) END,
              recipient_email = CASE WHEN $20::boolean THEN $15 ELSE COALESCE($15, recipient_email) END,
+             requires_followup = $23::boolean,
+             followup_allowed_days = $24,
+             followup_instructions = $25,
              status = 'drafted', updated_at = NOW()
          WHERE id = $16 AND incident_id = $17
          RETURNING *`,
@@ -443,7 +524,10 @@ exports.saveLetterDraft = async (req, res) => {
           hasDesigInBody,
           hasEmailInBody,
           matchedTemplateId,
-          matchedTemplateName
+          matchedTemplateName,
+          finalRequiresFollowup,
+          finalFollowupDays,
+          finalFollowupInstructions
         ]
       );
       savedLetter = updateRes.rows[0];
@@ -456,9 +540,10 @@ exports.saveLetterDraft = async (req, res) => {
            template_type, template_id, template_name_snapshot,
            reference_number, letter_date, subject,
            salutation, body_text, penalty_amount, penalty_amount_words,
-           cc_recipients, qr_code_url, status, drafted_by, drafted_at
+           cc_recipients, qr_code_url, requires_followup, followup_allowed_days,
+           followup_instructions, status, drafted_by, drafted_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $19, $20, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'drafted', $18, NOW())
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $19, $20, $9, $10, $11, $12, $13, $14, $15, $16, $17, $21, $22, $23, 'drafted', $18, NOW())
          RETURNING *`,
         [
           id,
@@ -480,7 +565,10 @@ exports.saveLetterDraft = async (req, res) => {
           qrCodeUrl,
           req.user.id,
           matchedTemplateId,
-          matchedTemplateName
+          matchedTemplateName,
+          finalRequiresFollowup,
+          finalFollowupDays,
+          finalFollowupInstructions
         ]
       );
       savedLetter = insertRes.rows[0];
@@ -767,13 +855,14 @@ exports.submitManagementLetterDecision = async (req, res) => {
 
       await client.query('COMMIT');
 
-      // Notify IMC
-      const imcUsers = await query("SELECT id FROM users WHERE role = 'imc' OR is_imc_lead = TRUE");
-      for (const imc of imcUsers.rows) {
+      // Notify IMC Convenor ONLY (with System Admin fallback if zero Convenors — F2.2 A, F2.3 A)
+      const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+      const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+      for (const imc of convenors) {
         await createNotification(
           imc.id,
           id,
-          'Letters Returned for Revision',
+          `${prefix}Letters Returned for Revision`,
           `Management requested letter revisions for incident ${incident.reference_id}: "${rawNotes.trim()}".`,
           'management_action'
         );
@@ -788,75 +877,42 @@ exports.submitManagementLetterDecision = async (req, res) => {
       return res.json({ success: true, message: 'Returned to IMC for letter revision.' });
     }
 
-    // ACTION === 'APPROVE' -> DISPATCH LETTERS & CLOSE INCIDENT OR ADVANCE TO TRAINING
+    // ACTION === 'APPROVE' -> DISPATCH LETTERS & START FOLLOW-UP COUNTDOWNS (F3.1 A, F3.2 A)
+    const dispatchBaseDate = getIstDateString();
+
     await client.query(
       `UPDATE incident_letters
-       SET status = 'approved', approved_by = $1, approved_at = NOW(),
-           dispatched_at = NOW(), updated_at = NOW()
+       SET status = 'approved',
+           approved_by = $1,
+           approved_at = NOW(),
+           dispatched_at = NOW(),
+           followup_base_date = CASE WHEN requires_followup = TRUE THEN $3::date ELSE followup_base_date END,
+           followup_due_date = CASE WHEN requires_followup = TRUE AND followup_allowed_days IS NOT NULL
+                                    THEN ($3::date + (followup_allowed_days || ' days')::interval)::date
+                                    ELSE followup_due_date END,
+           followup_status = CASE WHEN requires_followup = TRUE THEN 'pending' ELSE followup_status END,
+           followup_reminder_1_sent_at = CASE WHEN requires_followup = TRUE THEN NULL ELSE followup_reminder_1_sent_at END,
+           followup_reminder_2_sent_at = CASE WHEN requires_followup = TRUE THEN NULL ELSE followup_reminder_2_sent_at END,
+           updated_at = NOW()
        WHERE incident_id = $2
          AND template_type NOT IN ('trainer_appointment', 'trainer_appointment_letter')`,
-      [req.user.id, id]
+      [req.user.id, id, dispatchBaseDate]
     );
 
-    // Check if training remains to be scheduled or completed for involved staff
-    let hasRemainingTraining = false;
-    try {
-      const trainingCheck = await client.query(
-        `SELECT COUNT(*) FROM incident_responsible_employees 
-         WHERE incident_id = $1 
-           AND needs_training = TRUE 
-           AND (training_completed IS NULL OR training_completed = FALSE)`,
-        [id]
-      );
-      hasRemainingTraining = parseInt(trainingCheck.rows[0]?.count || '0', 10) > 0;
-    } catch (trainErr) {
-      console.warn('[ManagementLetterDecision] Training check fallback:', trainErr.message);
-      try {
-        const incCheck = await client.query(
-          `SELECT needs_training, training_completed FROM incidents WHERE id = $1`,
-          [id]
-        );
-        hasRemainingTraining = Boolean(incCheck.rows[0]?.needs_training) && !Boolean(incCheck.rows[0]?.training_completed);
-      } catch (_) {
-        hasRemainingTraining = false;
-      }
-    }
+    const approvedLettersRes = await client.query(
+      `SELECT l.*, u_draft.full_name as drafted_by_name
+       FROM incident_letters l
+       LEFT JOIN users u_draft ON u_draft.id = l.drafted_by
+       WHERE l.incident_id = $1
+         AND l.template_type NOT IN ('trainer_appointment', 'trainer_appointment_letter')
+       ORDER BY l.created_at ASC`,
+      [id]
+    );
+    const approvedLetters = approvedLettersRes.rows;
+    const hasFollowupLetters = approvedLetters.some((l) => l.requires_followup === true);
 
-    if (!hasRemainingTraining) {
-      try {
-        const incNeedsTrainingRes = await client.query(
-          `SELECT needs_training, training_completed FROM incidents WHERE id = $1`,
-          [id]
-        );
-        if (Boolean(incNeedsTrainingRes.rows[0]?.needs_training) && !Boolean(incNeedsTrainingRes.rows[0]?.training_completed)) {
-          hasRemainingTraining = true;
-        }
-      } catch (_) {}
-    }
-
-    let nextStatus = 'closed';
-    if (hasRemainingTraining) {
-      try {
-        const trainerAssignRes = await client.query(
-          `SELECT status FROM incident_trainers WHERE incident_id = $1 ORDER BY created_at DESC LIMIT 1`,
-          [id]
-        );
-        if (trainerAssignRes.rows.length > 0) {
-          const tStatus = trainerAssignRes.rows[0].status;
-          if (tStatus === 'completed') {
-            nextStatus = 'pending_imc_training_review';
-          } else if (tStatus === 'verified' || tStatus === 'verified_by_imc') {
-            nextStatus = 'with_head_management';
-          } else {
-            nextStatus = 'training_in_progress';
-          }
-        } else {
-          nextStatus = 'pending_trainer_assignment';
-        }
-      } catch (trErr) {
-        nextStatus = 'pending_trainer_assignment';
-      }
-    }
+    const nextStatus = (await recalculatePostDispatchIncidentStatus(client, id)) || 'closed';
+    const hasRemainingTraining = ['pending_trainer_assignment', 'training_in_progress', 'pending_imc_training_review'].includes(nextStatus);
 
     const resolvedAt = (nextStatus === 'closed') ? new Date() : null;
     await client.query(
@@ -875,32 +931,53 @@ exports.submitManagementLetterDecision = async (req, res) => {
       statusBefore: 'pending_management_letter_approval',
       statusAfter: nextStatus,
       title: `Formal Letters Approved & Dispatched`,
-      summary: `Executive Management approved and authorized dispatch of ${lettersRes.rows.length} formal letter(s). Dispatched to recipients via verified email with QR code.`,
+      summary: `Executive Management approved and authorized dispatch of ${approvedLetters.length} formal letter(s). Dispatched to recipients via verified email with QR code.${hasFollowupLetters ? ' Follow-up evidence countdown started.' : ''}`,
       payload: {
-        letters: lettersRes.rows.map(l => ({
+        letters: approvedLetters.map(l => ({
           id: l.id,
           recipientName: l.recipient_name,
           recipientEmail: l.recipient_email,
           templateType: l.template_type,
           referenceNumber: l.reference_number,
-          subject: l.subject
+          subject: l.subject,
+          requiresFollowup: Boolean(l.requires_followup),
+          followupAllowedDays: l.followup_allowed_days || null,
+          followupDueDate: toIsoDateOnly(l.followup_due_date)
         })),
         nextStatus
       }
     });
 
+    let autoCancelledMeetings = [];
+    if (nextStatus === 'closed') {
+      autoCancelledMeetings = await autoCancelOpenMeetingsForIncident(
+        client,
+        id,
+        req.user,
+        'Incident officially closed upon Management letter approval'
+      );
+    }
+
     await client.query('COMMIT');
 
     // ── POST-COMMIT ASYNCHRONOUS NOTIFICATIONS & EMAIL DISPATCH (NON-BLOCKING) ──
     try {
+      if (autoCancelledMeetings.length > 0) {
+        await notifyCancelledMeetings(
+          incident,
+          autoCancelledMeetings,
+          'Incident officially closed upon Management letter approval',
+          req.user.full_name || 'Executive Management'
+        ).catch(() => {});
+      }
+
       const incidentUrl = getIncidentUrl(id);
       const approverName = req.user.full_name || 'Executive Management Authority';
 
-      for (const letter of lettersRes.rows) {
+      for (const letter of approvedLetters) {
         try {
           const qrCodeDataUrl = letter.qr_code_url || await generateIncidentQrCode(id);
 
-          // 1. Generate frozen authentic hospital letterhead PDF
           let pdfBuffer = null;
           try {
             pdfBuffer = await generateLetterPdf({
@@ -915,7 +992,6 @@ exports.submitManagementLetterDecision = async (req, res) => {
               incidentUrl
             });
 
-            // 2. Freeze PDF into Cloudflare R2
             if (isR2Configured() && pdfBuffer) {
               const s3Key = `${incident.reference_id}/letters/${letter.reference_number}.pdf`;
               await uploadToR2(s3Key, pdfBuffer, 'application/pdf', {
@@ -930,11 +1006,22 @@ exports.submitManagementLetterDecision = async (req, res) => {
             console.error('[Letter Dispatch] Warning generating PDF for letter:', letter.id, pdfErr.message);
           }
 
-          // 3. Build email notification with PDF attachment
+          const followupDueDisplay = letter.requires_followup && letter.followup_due_date
+            ? formatIsoDateDisplay(letter.followup_due_date)
+            : null;
+          const followupInfo = letter.requires_followup && followupDueDisplay
+            ? {
+                allowedDays: letter.followup_allowed_days,
+                dueDateDisplay: followupDueDisplay,
+                instructions: letter.followup_instructions || null
+              }
+            : null;
+
           const emailHtml = buildEmailDispatchNoticeHtml({
             letter,
             incident,
-            portalUrl: incidentUrl
+            portalUrl: incidentUrl,
+            followupInfo
           });
 
           const emailAttachments = pdfBuffer ? [
@@ -946,12 +1033,35 @@ exports.submitManagementLetterDecision = async (req, res) => {
           ] : [];
 
           if (letter.recipient_email) {
+            const followupTextNote = followupInfo
+              ? `\n\nMANDATORY FOLLOW-UP REQUIRED: Please submit completion evidence in the IMS portal within ${followupInfo.allowedDays} day(s) (Due: ${followupInfo.dueDateDisplay}).${followupInfo.instructions ? ` Action Expected: ${followupInfo.instructions}` : ''}`
+              : '';
             sendEmail(letter.recipient_email, {
               subject: `${letter.subject} - Ref: ${letter.reference_number}`,
               html: emailHtml,
-              text: `${letter.subject}\n\nRef: ${letter.reference_number}\nDate: ${formatDate(letter.letter_date)}\n\nTo:\n${letter.recipient_name} (${letter.recipient_emp_no || ''})\n${letter.recipient_department} - ${letter.recipient_designation}\n\n${letter.body_text}\n\nOfficial signed letter is attached.\nVerify incident at: ${incidentUrl}`,
+              text: `${letter.subject}\n\nRef: ${letter.reference_number}\nDate: ${formatDate(letter.letter_date)}\n\nTo:\n${letter.recipient_name} (${letter.recipient_emp_no || ''})\n${letter.recipient_department} - ${letter.recipient_designation}\n\n${letter.body_text}${followupTextNote}\n\nOfficial signed letter is attached.\nVerify incident at: ${incidentUrl}`,
               attachments: emailAttachments
             }).catch(err => console.error('[Letter Dispatch] Email to employee failed:', err.message));
+          }
+
+          // Privacy-safe In-App notification to registered primary recipient when follow-up is required
+          if (letter.requires_followup && followupDueDisplay) {
+            const recipUserRes = await query(
+              `SELECT id FROM users
+               WHERE (id::text = $1 OR ($2 <> '' AND LOWER(employee_id) = LOWER($2)))
+                 AND is_active = TRUE
+               LIMIT 1`,
+              [String(letter.employee_id || ''), String(letter.recipient_emp_no || letter.employee_id || '')]
+            );
+            if (recipUserRes.rows[0]?.id) {
+              await createNotification(
+                recipUserRes.rows[0].id,
+                id,
+                `Action Required: Follow-Up Due ${followupDueDisplay}`,
+                `A formal directive has been emailed to you for incident ${incident.reference_id}. Please submit your completion outcome and evidence in IMS within ${letter.followup_allowed_days} day(s) (Due: ${followupDueDisplay}).`,
+                'letter_followup_assigned'
+              ).catch(() => {});
+            }
           }
 
           let ccList = [];
@@ -997,19 +1107,10 @@ exports.submitManagementLetterDecision = async (req, res) => {
         }
       }
 
-      // Notifications
-      const imcMembers = await query("SELECT id FROM users WHERE role = 'imc' OR is_imc_lead = TRUE");
-      if (hasRemainingTraining) {
-        for (const m of imcMembers.rows) {
-          await createNotification(
-            m.id,
-            id,
-            'Letters Dispatched — Proceed with Training',
-            `Management approved and dispatched ${lettersRes.rows.length} disciplinary letter(s) for incident ${incident.reference_id}. File remains active for Mandatory Training.`,
-            'management_action'
-          ).catch(() => {});
-        }
-      } else {
+      // Notify IMC Convenor ONLY (with System Admin fallback if zero Convenors — F2.2 A, F2.3 A)
+      const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+      const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+      if (nextStatus === 'closed') {
         if (incident.reporter_id) {
           await createNotification(
             incident.reporter_id,
@@ -1019,23 +1120,44 @@ exports.submitManagementLetterDecision = async (req, res) => {
             'incident_closed'
           ).catch(() => {});
         }
-
-        for (const m of imcMembers.rows) {
+        for (const m of convenors) {
           await createNotification(
             m.id,
             id,
-            'Incident Closed by Management',
+            `${prefix}Incident Closed by Management`,
             `Management has approved and dispatched letters for incident ${incident.reference_id}. File is officially closed.`,
             'incident_closed'
           ).catch(() => {});
         }
+      } else {
+        const activeReason = hasRemainingTraining && hasFollowupLetters
+          ? 'Mandatory Training & Letter Follow-Up Evidence'
+          : hasRemainingTraining
+            ? 'Mandatory Training'
+            : 'Letter Follow-Up Evidence';
+        for (const m of convenors) {
+          await createNotification(
+            m.id,
+            id,
+            `${prefix}Letters Dispatched — Active for ${activeReason}`,
+            `Management approved and dispatched ${approvedLetters.length} formal letter(s) for incident ${incident.reference_id}. File remains active for ${activeReason}.`,
+            'management_action'
+          ).catch(() => {});
+        }
       }
 
-      await auditLog(req.user.id, hasRemainingTraining ? 'LETTERS_DISPATCHED_TRAINING_ACTIVE' : 'LETTERS_DISPATCHED_AND_CLOSED', id, {
-        letterCount: lettersRes.rows.length,
-        approver: req.user.full_name,
-        nextStatus
-      }, req.ip);
+      await auditLog(
+        req.user.id,
+        nextStatus === 'closed' ? 'LETTERS_DISPATCHED_AND_CLOSED' : 'LETTERS_DISPATCHED_TRAINING_ACTIVE',
+        id,
+        {
+          letterCount: approvedLetters.length,
+          hasFollowupLetters,
+          approver: req.user.full_name,
+          nextStatus
+        },
+        req.ip
+      );
 
       if (req.io) {
         req.io.emit('incident_updated', { id });
@@ -1044,11 +1166,19 @@ exports.submitManagementLetterDecision = async (req, res) => {
       console.warn('[ManagementLetterDecision] Background notifications warning:', bgErr.message);
     }
 
+    const successMsg =
+      nextStatus === 'closed'
+        ? `Approved ${approvedLetters.length} letter(s). Dispatched to employee(s) and CC recipients. Incident is officially CLOSED.`
+        : hasRemainingTraining && hasFollowupLetters
+          ? `Approved ${approvedLetters.length} letter(s). Dispatched to employee(s). Incident remains ACTIVE for Mandatory Training and Letter Follow-Up.`
+          : hasRemainingTraining
+            ? `Approved ${approvedLetters.length} letter(s). Dispatched to employee(s) and CC recipients. Incident remains ACTIVE for Mandatory Training.`
+            : `Approved ${approvedLetters.length} letter(s). Dispatched to employee(s). Incident remains ACTIVE awaiting Follow-Up Evidence.`;
+
     res.json({
       success: true,
-      message: hasRemainingTraining
-        ? `Approved ${lettersRes.rows.length} letter(s). Dispatched to employee(s) and CC recipients. Incident remains ACTIVE for Mandatory Training.`
-        : `Approved ${lettersRes.rows.length} letter(s). Dispatched to employee(s) and CC recipients. Incident is officially CLOSED.`
+      nextStatus,
+      message: successMsg
     });
   } catch (error) {
     try {
@@ -1056,6 +1186,722 @@ exports.submitManagementLetterDecision = async (req, res) => {
     } catch (_) {}
     console.error('[POST /incidents/:id/letters/management-decision] error:', error);
     res.status(500).json({ error: error.message || 'Failed to process management letter decision.' });
+  } finally {
+    client.release();
+  }
+};
+
+// =============================================
+// EMPLOYEE SUBMITS FORMAL LETTER FOLLOW-UP EVIDENCE (Strictly Primary Recipient Only — F3.8 C)
+// =============================================
+exports.submitLetterFollowupEvidence = async (req, res) => {
+  const client = await getClient();
+  try {
+    const { id, letterId } = req.params;
+    const responseText = String(req.body.responseText || req.body.response_text || req.body.summary || '').trim();
+    const uploadedFiles = Array.isArray(req.files) ? req.files.slice(0, 5) : (req.file ? [req.file] : []);
+
+    if (!responseText) {
+      return res.status(400).json({ error: 'Completion outcome / response notes are required.' });
+    }
+    if (uploadedFiles.length === 0) {
+      return res.status(400).json({ error: 'Please upload at least one supporting evidence file (PDF or image).' });
+    }
+
+    await client.query('BEGIN');
+
+    const incRes = await client.query('SELECT id, reference_id, status FROM incidents WHERE id = $1', [id]);
+    if (!incRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Incident not found.' });
+    }
+    const incident = incRes.rows[0];
+    if (['resolved', 'closed', 'withdrawn', 'locked'].includes(incident.status)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Cannot submit follow-up evidence on a closed or withdrawn incident.' });
+    }
+
+    const letterRes = await client.query(
+      `SELECT * FROM incident_letters
+       WHERE id = $1 AND incident_id = $2
+         AND template_type NOT IN ('trainer_appointment', 'trainer_appointment_letter')
+       FOR UPDATE`,
+      [letterId, id]
+    );
+    if (!letterRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Follow-up directive not found.' });
+    }
+    const letter = letterRes.rows[0];
+
+    // Strict F3.8 C: ONLY the assigned primary letter recipient employee may submit evidence (NOT Convenor / Admin)
+    if (!isPrimaryLetterRecipient(req.user, letter)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({
+        error: 'Access denied: Only the assigned employee themselves can submit follow-up evidence for this action.'
+      });
+    }
+
+    if (!letter.requires_followup || !['approved', 'dispatched'].includes(letter.status)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'This directive does not currently require follow-up evidence submission.' });
+    }
+    if (letter.followup_status && !['pending', 'rework_requested'].includes(letter.followup_status)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: `Follow-up evidence has already been ${letter.followup_status.replace(/_/g, ' ')}.` });
+    }
+
+    const insertedAttIds = [];
+    for (const file of uploadedFiles) {
+      const attRes = await client.query(
+        `INSERT INTO attachments (incident_id, uploader_id, stage, original_filename, stored_filename, file_size, mime_type, letter_id)
+         VALUES ($1, $2, 'letter_followup_evidence', $3, $4, $5, $6, $7)
+         RETURNING id`,
+        [id, req.user.id, file.originalname, file.filename || file.key, file.size, file.mimetype, letterId]
+      );
+      if (attRes.rows[0]?.id) insertedAttIds.push(attRes.rows[0].id);
+    }
+
+    await client.query(
+      `UPDATE incident_letters
+       SET followup_status = 'submitted',
+           followup_response_text = $1,
+           followup_submitted_at = NOW(),
+           followup_submitted_by = $2,
+           updated_at = NOW()
+       WHERE id = $3`,
+      [responseText, req.user.id, letterId]
+    );
+
+    const prevStatus = incident.status;
+    const nextStatus = (await recalculatePostDispatchIncidentStatus(client, id)) || prevStatus;
+    if (nextStatus !== prevStatus) {
+      await client.query('UPDATE incidents SET status = $1, updated_at = NOW() WHERE id = $2', [nextStatus, id]);
+    }
+
+    const roundNo = await getNextRoundNo(client, id, 'LETTER_FOLLOWUP_SUBMITTED');
+    const submittedEvt = await recordEvent(client, {
+      incidentId: id,
+      eventType: 'LETTER_FOLLOWUP_SUBMITTED',
+      actor: req.user,
+      roundNo,
+      statusBefore: prevStatus,
+      statusAfter: nextStatus,
+      title: 'Follow-Up Evidence Submitted',
+      summary: `${req.user.full_name} submitted follow-up outcome notes and ${insertedAttIds.length} evidence file(s). Awaiting IMC verification.`,
+      payload: {
+        letterId,
+        responseText,
+        attachmentsCount: insertedAttIds.length
+      }
+    });
+
+    if (insertedAttIds.length > 0) {
+      await linkAttachmentsToEvent(client, submittedEvt.id, insertedAttIds);
+    }
+
+    await client.query('COMMIT');
+
+    // Notify IMC Convenor ONLY (Email + In-App, with System Admin fallback if zero Convenors)
+    const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+    const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+    const portalUrl = getIncidentUrl(id);
+    for (const conv of convenors) {
+      await createNotification(
+        conv.id,
+        id,
+        `${prefix}Follow-Up Evidence Submitted — ${incident.reference_id}`,
+        `${req.user.full_name} submitted follow-up evidence for incident ${incident.reference_id}. Please review and verify or request rework.`,
+        'letter_followup_submitted'
+      ).catch(() => {});
+      if (conv.email) {
+        sendEmail(
+          conv.email,
+          templates.letterFollowupSubmitted(incident, conv, req.user.full_name || 'Assigned Employee', portalUrl)
+        ).catch(() => {});
+      }
+    }
+
+    await auditLog(req.user.id, 'LETTER_FOLLOWUP_SUBMITTED', id, {
+      letterId,
+      attachmentsCount: insertedAttIds.length
+    }, req.ip);
+
+    if (req.io) {
+      req.io.emit('incident_updated', { id });
+    }
+
+    res.json({
+      success: true,
+      message: 'Follow-up outcome and evidence submitted successfully. Forwarded to IMC for verification.'
+    });
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    console.error('[POST /incidents/:id/letters/:letterId/followup/submit] error:', error);
+    res.status(500).json({ error: error.message || 'Failed to submit follow-up evidence.' });
+  } finally {
+    client.release();
+  }
+};
+
+// =============================================
+// IMC VERIFIES OR REQUESTS REWORK ON FORMAL LETTER FOLLOW-UP (F3.3 A, F3.9 A)
+// =============================================
+exports.imcVerifyLetterFollowup = async (req, res) => {
+  const client = await getClient();
+  try {
+    if (!req.user.is_imc_lead && !req.user.is_system_admin) {
+      return res.status(403).json({ error: 'Only the IMC Lead / Convenor can verify or request rework on follow-up evidence.' });
+    }
+
+    const { id, letterId } = req.params;
+    const action = String(req.body.action || '').toUpperCase().trim(); // 'VERIFY' | 'REWORK'
+    const reviewNotes = String(req.body.reviewNotes || req.body.notes || '').trim();
+    const rawNewDays = req.body.newAllowedDays ?? req.body.new_allowed_days;
+
+    if (!['VERIFY', 'REWORK'].includes(action)) {
+      return res.status(400).json({ error: 'Invalid verification action. Expected VERIFY or REWORK.' });
+    }
+    if (action === 'REWORK' && !reviewNotes) {
+      return res.status(400).json({ error: 'Please specify remarks explaining why rework / additional evidence is required.' });
+    }
+
+    await client.query('BEGIN');
+
+    const incRes = await client.query('SELECT id, reference_id, status FROM incidents WHERE id = $1', [id]);
+    if (!incRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Incident not found.' });
+    }
+    const incident = incRes.rows[0];
+
+    const letterRes = await client.query(
+      `SELECT * FROM incident_letters
+       WHERE id = $1 AND incident_id = $2
+         AND requires_followup = TRUE
+         AND template_type NOT IN ('trainer_appointment', 'trainer_appointment_letter')
+       FOR UPDATE`,
+      [letterId, id]
+    );
+    if (!letterRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Follow-up letter not found.' });
+    }
+    const letter = letterRes.rows[0];
+    if (letter.followup_status !== 'submitted') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Follow-up evidence has not been submitted yet or was already processed.' });
+    }
+
+    const prevStatus = incident.status;
+
+    if (action === 'REWORK') {
+      let updatedAllowedDays = letter.followup_allowed_days;
+      let updatedBaseDate = toIsoDateOnly(letter.followup_base_date);
+      let updatedDueDate = toIsoDateOnly(letter.followup_due_date);
+      let resetReminders = false;
+
+      if (rawNewDays !== undefined && rawNewDays !== null && String(rawNewDays).trim() !== '') {
+        const parsedNewDays = parseInt(String(rawNewDays).trim(), 10);
+        if (!Number.isInteger(parsedNewDays) || parsedNewDays < 1 || parsedNewDays > 365) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: 'New Allowed Days must be a whole number between 1 and 365.' });
+        }
+        updatedBaseDate = getIstDateString();
+        updatedAllowedDays = parsedNewDays;
+        updatedDueDate = addDaysToIsoDate(updatedBaseDate, parsedNewDays);
+        resetReminders = true;
+      }
+
+      await client.query(
+        `UPDATE incident_letters
+         SET followup_status = 'rework_requested',
+             followup_rework_notes = $1,
+             followup_allowed_days = COALESCE($2, followup_allowed_days),
+             followup_base_date = COALESCE($3::date, followup_base_date),
+             followup_due_date = COALESCE($4::date, followup_due_date),
+             followup_reminder_1_sent_at = CASE WHEN $5::boolean THEN NULL ELSE followup_reminder_1_sent_at END,
+             followup_reminder_2_sent_at = CASE WHEN $5::boolean THEN NULL ELSE followup_reminder_2_sent_at END,
+             updated_at = NOW()
+         WHERE id = $6`,
+        [reviewNotes, updatedAllowedDays, updatedBaseDate, updatedDueDate, resetReminders, letterId]
+      );
+
+      const nextStatus = (await recalculatePostDispatchIncidentStatus(client, id)) || 'pending_letter_followup';
+      if (nextStatus !== prevStatus) {
+        await client.query('UPDATE incidents SET status = $1, updated_at = NOW() WHERE id = $2', [nextStatus, id]);
+      }
+
+      const newDueDisplay = updatedDueDate ? formatIsoDateDisplay(updatedDueDate) : null;
+      const roundNo = await getNextRoundNo(client, id, 'LETTER_FOLLOWUP_REWORK_REQUESTED');
+      await recordEvent(client, {
+        incidentId: id,
+        eventType: 'LETTER_FOLLOWUP_REWORK_REQUESTED',
+        actor: req.user,
+        roundNo,
+        statusBefore: prevStatus,
+        statusAfter: nextStatus,
+        title: `Follow-Up Rework Requested by IMC (Round ${roundNo})`,
+        summary: `IMC requested additional evidence / rework for ${letter.recipient_name}. Remarks: "${reviewNotes}"${resetReminders && newDueDisplay ? ` Revised due date: ${newDueDisplay} (${updatedAllowedDays} day(s)).` : ''}`,
+        payload: {
+          letterId,
+          recipientName: letter.recipient_name,
+          reviewNotes,
+          ...(resetReminders ? { newAllowedDays: updatedAllowedDays, newDueDate: updatedDueDate } : {})
+        }
+      });
+
+      await client.query('COMMIT');
+
+      // Notify assigned employee (Email + In-App, strictly privacy-safe)
+      const recipUserRes = await query(
+        `SELECT id, email, full_name FROM users
+         WHERE (id::text = $1 OR ($2 <> '' AND LOWER(employee_id) = LOWER($2)))
+           AND is_active = TRUE
+         LIMIT 1`,
+        [String(letter.employee_id || ''), String(letter.recipient_emp_no || letter.employee_id || '')]
+      );
+      const recipUser = recipUserRes.rows[0];
+      if (recipUser?.id) {
+        await createNotification(
+          recipUser.id,
+          id,
+          `Rework Requested on Follow-Up — ${incident.reference_id}`,
+          `IMC requested additional follow-up evidence for incident ${incident.reference_id}: "${reviewNotes}".${resetReminders && newDueDisplay ? ` Revised due date: ${newDueDisplay}.` : ''}`,
+          'letter_followup_assigned'
+        ).catch(() => {});
+      }
+      const targetEmail = letter.recipient_email || recipUser?.email;
+      if (targetEmail) {
+        sendEmail(
+          targetEmail,
+          templates.followupReworkRequested({
+            recipientName: letter.recipient_name || recipUser?.full_name || 'Staff Member',
+            referenceId: incident.reference_id,
+            itemLabel: 'Formal Directive Follow-Up',
+            reworkNotes: reviewNotes,
+            newDueDateDisplay: newDueDisplay,
+            portalUrl: getIncidentUrl(id)
+          })
+        ).catch(() => {});
+      }
+
+      await auditLog(req.user.id, 'LETTER_FOLLOWUP_REWORK_REQUESTED', id, {
+        letterId,
+        reviewNotes,
+        newAllowedDays: resetReminders ? updatedAllowedDays : undefined
+      }, req.ip);
+
+      if (req.io) {
+        req.io.emit('incident_updated', { id });
+      }
+
+      return res.json({ success: true, message: 'Follow-up returned to employee for rework.' });
+    }
+
+    // ACTION === 'VERIFY'
+    const finalNotes = reviewNotes || 'Follow-up evidence verified and endorsed by IMC.';
+    await client.query(
+      `UPDATE incident_letters
+       SET followup_status = 'verified_by_imc',
+           followup_rework_notes = $1,
+           followup_verified_by = $2,
+           followup_verified_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $3`,
+      [finalNotes, req.user.id, letterId]
+    );
+
+    const nextStatus = (await recalculatePostDispatchIncidentStatus(client, id)) || prevStatus;
+    if (nextStatus !== prevStatus) {
+      await client.query('UPDATE incidents SET status = $1, updated_at = NOW() WHERE id = $2', [nextStatus, id]);
+    }
+
+    const readyForMgmt = nextStatus === 'with_head_management';
+    await recordEvent(client, {
+      incidentId: id,
+      eventType: 'LETTER_FOLLOWUP_VERIFIED',
+      actor: req.user,
+      statusBefore: prevStatus,
+      statusAfter: nextStatus,
+      title: readyForMgmt
+        ? 'Follow-Up Evidence Verified & Forwarded to Management'
+        : 'Follow-Up Evidence Verified by IMC',
+      summary: readyForMgmt
+        ? `IMC verified follow-up evidence for ${letter.recipient_name}. All required follow-ups are verified and forwarded to Executive Management for final closure.`
+        : `IMC verified follow-up evidence for ${letter.recipient_name}. Other follow-up or training items remain pending on this incident.`,
+      payload: {
+        letterId,
+        recipientName: letter.recipient_name,
+        reviewNotes: finalNotes,
+        nextStatus
+      }
+    });
+
+    await client.query('COMMIT');
+
+    if (readyForMgmt) {
+      const mgmtUsers = await query(
+        "SELECT id, email, full_name FROM users WHERE (role = 'head_management' OR is_management_member = TRUE) AND is_active = TRUE"
+      );
+      for (const mgmt of mgmtUsers.rows) {
+        await createNotification(
+          mgmt.id,
+          id,
+          'Follow-Up Verified — Ready for Final Closure',
+          `All required follow-up evidence for incident ${incident.reference_id} has been verified by IMC. Please perform final review and close the incident.`,
+          'management_action'
+        ).catch(() => {});
+      }
+    }
+
+    await auditLog(req.user.id, 'LETTER_FOLLOWUP_VERIFIED', id, {
+      letterId,
+      recipientName: letter.recipient_name,
+      nextStatus
+    }, req.ip);
+
+    if (req.io) {
+      req.io.emit('incident_updated', { id });
+    }
+
+    res.json({
+      success: true,
+      nextStatus,
+      message: readyForMgmt
+        ? 'Follow-up verified by IMC and forwarded to Executive Management for final closure.'
+        : 'Follow-up verified by IMC. Incident remains open until all remaining follow-up / training actions are verified.'
+    });
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    console.error('[POST /incidents/:id/letters/:letterId/followup/verify] error:', error);
+    res.status(500).json({ error: error.message || 'Failed to verify letter follow-up.' });
+  } finally {
+    client.release();
+  }
+};
+
+// =============================================
+// MODIFY / EXTEND FORMAL LETTER FOLLOW-UP DAYS (Strictly IMC Lead / Convenor Only — F3.7 A)
+// =============================================
+exports.modifyLetterFollowupDeadline = async (req, res) => {
+  const client = await getClient();
+  try {
+    if (!isStrictImcConvenor(req.user)) {
+      return res.status(403).json({
+        error: 'Only the IMC Lead / Convenor can modify the allowed days limit.'
+      });
+    }
+
+    const { id, letterId } = req.params;
+    const rawDays = req.body.allowedDays ?? req.body.allowed_days;
+    const parsedDays = parseInt(String(rawDays ?? '').trim(), 10);
+    const reason = String(req.body.reason || '').trim();
+
+    if (!Number.isInteger(parsedDays) || parsedDays < 1 || parsedDays > 365) {
+      return res.status(400).json({ error: 'Allowed days must be a whole number between 1 and 365.' });
+    }
+    if (!reason) {
+      return res.status(400).json({ error: 'A reason is required to modify the allowed days limit.' });
+    }
+
+    await client.query('BEGIN');
+
+    const incRes = await client.query('SELECT id, reference_id, status FROM incidents WHERE id = $1', [id]);
+    if (!incRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Incident not found.' });
+    }
+    const incident = incRes.rows[0];
+    if (['resolved', 'closed', 'withdrawn', 'locked'].includes(incident.status)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Cannot modify deadlines on a closed or withdrawn incident.' });
+    }
+
+    const letterRes = await client.query(
+      `SELECT * FROM incident_letters
+       WHERE id = $1 AND incident_id = $2
+         AND requires_followup = TRUE
+         AND status IN ('approved', 'dispatched')
+         AND template_type NOT IN ('trainer_appointment', 'trainer_appointment_letter')
+       FOR UPDATE`,
+      [letterId, id]
+    );
+    if (!letterRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Active follow-up directive not found.' });
+    }
+    const letter = letterRes.rows[0];
+    if (!['pending', 'rework_requested'].includes(letter.followup_status || 'pending')) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: 'Deadline can only be modified while follow-up submission is pending or rework is requested.'
+      });
+    }
+
+    const todayIst = getIstDateString();
+    const baseDate = toIsoDateOnly(letter.followup_base_date || letter.dispatched_at || letter.approved_at) || todayIst;
+    const oldDueDate = toIsoDateOnly(letter.followup_due_date);
+    const newDueDate = addDaysToIsoDate(baseDate, parsedDays);
+
+    if (newDueDate < todayIst) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: `New due date (${formatIsoDateDisplay(newDueDate)}) cannot be in the past. Please enter a higher number of allowed days.`
+      });
+    }
+
+    const isExtendedIntoFuture = Boolean(!oldDueDate || newDueDate > oldDueDate);
+
+    const updatedRes = await client.query(
+      `UPDATE incident_letters
+       SET followup_allowed_days = $1,
+           followup_base_date = $2::date,
+           followup_due_date = $3::date,
+           followup_deadline_modified_count = COALESCE(followup_deadline_modified_count, 0) + 1,
+           followup_last_deadline_reason = $4,
+           followup_reminder_1_sent_at = CASE WHEN $5::boolean THEN NULL ELSE followup_reminder_1_sent_at END,
+           followup_reminder_2_sent_at = CASE WHEN $5::boolean THEN NULL ELSE followup_reminder_2_sent_at END,
+           updated_at = NOW()
+       WHERE id = $6
+       RETURNING *`,
+      [parsedDays, baseDate, newDueDate, reason, isExtendedIntoFuture, letterId]
+    );
+
+    const oldDueDisplay = oldDueDate ? formatIsoDateDisplay(oldDueDate) : 'Not set';
+    const newDueDisplay = formatIsoDateDisplay(newDueDate);
+
+    await recordEvent(client, {
+      incidentId: id,
+      eventType: 'FOLLOWUP_DEADLINE_MODIFIED',
+      actor: req.user,
+      title: 'Follow-Up Deadline Modified by IMC Convenor',
+      summary: `IMC Convenor updated follow-up time limit for ${letter.recipient_name} from ${letter.followup_allowed_days || '—'} day(s) (Due: ${oldDueDisplay}) to ${parsedDays} day(s) (Due: ${newDueDisplay}). Reason: "${reason}"`,
+      payload: {
+        targetType: 'letter_followup',
+        letterId,
+        recipientName: letter.recipient_name,
+        oldAllowedDays: letter.followup_allowed_days,
+        newAllowedDays: parsedDays,
+        oldDueDate,
+        newDueDate,
+        reason,
+        remindersReset: isExtendedIntoFuture
+      }
+    });
+
+    await client.query('COMMIT');
+
+    // Notify assigned employee (Email + In-App, privacy-safe)
+    const recipUserRes = await query(
+      `SELECT id, email, full_name FROM users
+       WHERE (id::text = $1 OR ($2 <> '' AND LOWER(employee_id) = LOWER($2)))
+         AND is_active = TRUE
+       LIMIT 1`,
+      [String(letter.employee_id || ''), String(letter.recipient_emp_no || letter.employee_id || '')]
+    );
+    const recipUser = recipUserRes.rows[0];
+    if (recipUser?.id) {
+      await createNotification(
+        recipUser.id,
+        id,
+        `Follow-Up Deadline Updated — ${incident.reference_id}`,
+        `IMC Convenor updated your follow-up submission deadline for incident ${incident.reference_id} to ${newDueDisplay} (${parsedDays} day(s)). Reason: "${reason}".`,
+        'letter_followup_assigned'
+      ).catch(() => {});
+    }
+    const targetEmail = letter.recipient_email || recipUser?.email;
+    if (targetEmail) {
+      sendEmail(
+        targetEmail,
+        templates.followupDeadlineUpdated({
+          recipientName: letter.recipient_name || recipUser?.full_name || 'Staff Member',
+          referenceId: incident.reference_id,
+          itemLabel: 'Formal Directive Follow-Up',
+          oldDueDateDisplay: oldDueDisplay,
+          newDueDateDisplay: newDueDisplay,
+          newAllowedDays: parsedDays,
+          reason,
+          updatedByName: req.user.full_name || 'IMC Convenor',
+          portalUrl: getIncidentUrl(id)
+        })
+      ).catch(() => {});
+    }
+
+    await auditLog(req.user.id, 'LETTER_FOLLOWUP_DEADLINE_MODIFIED', id, {
+      letterId,
+      oldAllowedDays: letter.followup_allowed_days,
+      newAllowedDays: parsedDays,
+      oldDueDate,
+      newDueDate,
+      reason,
+      remindersReset: isExtendedIntoFuture
+    }, req.ip);
+
+    if (req.io) {
+      req.io.emit('incident_updated', { id });
+    }
+
+    res.json({
+      success: true,
+      message: `Follow-up deadline updated to ${newDueDisplay} (${parsedDays} day(s)).`,
+      letter: updatedRes.rows[0]
+    });
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    console.error('[PUT /incidents/:id/letters/:letterId/followup/deadline] error:', error);
+    res.status(500).json({ error: error.message || 'Failed to modify follow-up deadline.' });
+  } finally {
+    client.release();
+  }
+};
+
+// =============================================
+// MANAGEMENT FINAL SIGN-OFF & OFFICIAL CLOSURE POST-FOLLOW-UP (F3.3 A)
+// =============================================
+exports.managementCloseLetterFollowups = async (req, res) => {
+  const client = await getClient();
+  try {
+    await client.query('BEGIN');
+    const { id } = req.params;
+    const closureNotes = String(req.body.closureNotes || '').trim() || null;
+
+    const incRes = await client.query('SELECT * FROM incidents WHERE id = $1 FOR UPDATE', [id]);
+    if (!incRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Incident not found.' });
+    }
+    const incident = incRes.rows[0];
+
+    if (incident.status !== 'with_head_management') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Incident is not currently awaiting final Management closure.' });
+    }
+
+    // Verify all follow-up letters are verified_by_imc (or already closed)
+    const unverifiedLettersRes = await client.query(
+      `SELECT COUNT(*) FROM incident_letters
+       WHERE incident_id = $1
+         AND requires_followup = TRUE
+         AND status IN ('approved', 'dispatched')
+         AND template_type NOT IN ('trainer_appointment', 'trainer_appointment_letter')
+         AND COALESCE(followup_status, 'pending') NOT IN ('verified_by_imc', 'closed')`,
+      [id]
+    );
+    if (parseInt(unverifiedLettersRes.rows[0]?.count || '0', 10) > 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Cannot close incident: one or more follow-up letters are not yet verified by IMC.' });
+    }
+
+    // Verify training (if required) is also IMC-verified
+    const pendingTrainingRes = await client.query(
+      `SELECT COUNT(*) FROM incident_trainers
+       WHERE incident_id = $1 AND status NOT IN ('verified', 'verified_by_imc', 'closed')`,
+      [id]
+    );
+    if (parseInt(pendingTrainingRes.rows[0]?.count || '0', 10) > 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Cannot close incident: mandatory training has not yet been verified by IMC.' });
+    }
+
+    await client.query(
+      `UPDATE incident_letters
+       SET followup_status = 'closed', updated_at = NOW()
+       WHERE incident_id = $1 AND requires_followup = TRUE AND followup_status = 'verified_by_imc'`,
+      [id]
+    );
+
+    await client.query(
+      `UPDATE incident_trainers
+       SET status = 'closed', updated_at = NOW()
+       WHERE incident_id = $1 AND status IN ('verified', 'verified_by_imc')`,
+      [id]
+    );
+
+    if (incident.needs_training) {
+      await client.query(
+        `UPDATE incident_responsible_employees
+         SET training_completed = TRUE, training_verified_by = $1, training_verified_at = NOW()
+         WHERE incident_id = $2 AND needs_training = TRUE`,
+        [req.user.id, id]
+      );
+    }
+
+    await client.query(
+      `UPDATE incidents
+       SET status = 'closed',
+           management_notes = COALESCE($1, management_notes),
+           resolved_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $2`,
+      [closureNotes ? `Follow-up confirmed and closed: ${closureNotes}` : null, id]
+    );
+
+    await recordEvent(client, {
+      incidentId: id,
+      eventType: 'MGMT_FOLLOWUP_CLOSED',
+      actor: req.user,
+      statusBefore: 'with_head_management',
+      statusAfter: 'closed',
+      title: 'Incident Closed by Management Post-Follow-Up',
+      summary: `Executive Management confirmed verified follow-up completion and officially closed the incident.${closureNotes ? ` Notes: "${closureNotes}"` : ''}`,
+      payload: { closureNotes }
+    });
+
+    const autoCancelledMeetings = await autoCancelOpenMeetingsForIncident(
+      client,
+      id,
+      req.user,
+      'Incident officially closed by Executive Management'
+    );
+
+    await client.query('COMMIT');
+
+    if (autoCancelledMeetings.length > 0) {
+      await notifyCancelledMeetings(
+        incident,
+        autoCancelledMeetings,
+        'Incident officially closed by Executive Management',
+        req.user.full_name || 'Executive Management'
+      ).catch(() => {});
+    }
+
+    if (incident.reporter_id) {
+      await createNotification(
+        incident.reporter_id,
+        id,
+        'Incident Concluded & Closed',
+        `All mandated follow-up actions were completed and verified. Incident ${incident.reference_id} is officially closed.`,
+        'incident_closed'
+      ).catch(() => {});
+    }
+
+    const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+    const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+    for (const m of convenors) {
+      await createNotification(
+        m.id,
+        id,
+        `${prefix}Incident Closed by Management`,
+        `Management confirmed follow-up completion and officially closed incident ${incident.reference_id}.`,
+        'incident_closed'
+      ).catch(() => {});
+    }
+
+    await auditLog(req.user.id, 'MANAGEMENT_FOLLOWUP_CLOSED', id, { closureNotes }, req.ip);
+
+    if (req.io) {
+      req.io.emit('incident_updated', { id });
+    }
+
+    res.json({
+      success: true,
+      message: 'Management has confirmed follow-up completion. Incident is officially CLOSED.'
+    });
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    console.error('[POST /incidents/:id/letters/followup/management-close] error:', error);
+    res.status(500).json({ error: error.message || 'Failed to close incident.' });
   } finally {
     client.release();
   }

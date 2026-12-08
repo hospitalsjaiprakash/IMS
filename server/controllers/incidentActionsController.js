@@ -4,6 +4,7 @@ const { createNotification } = require('../utils/notifications');
 const { sendEmail, templates } = require('../utils/emailService');
 const { recordEvent } = require('../utils/incidentEvents');
 const { isPrivilegedRole, getUserAssignedCategoriesForIncident, getUserManagedDepartmentsForIncident } = require('../utils/accessControl');
+const { getActiveImcConvenorRecipients } = require('../utils/imcRecipients');
 
 // ── UPDATE INCIDENT (reporter, before any review feedback begins) ────────────
 exports.updateIncident = async (req, res) => {
@@ -108,15 +109,20 @@ exports.escalatePriority = async (req, res) => {
       [escalatedBy, id]
     );
 
-    // Notify all active IMC and Management members
-    const notifyUsers = await query(
+    // Notify active Executive Management members and any other active IMC Convenors (never regular IMC members — F2.2 A)
+    const mgmtUsers = await query(
       `SELECT id, email, full_name FROM users
-       WHERE (role IN ('imc','head_management') OR is_imc_member = TRUE OR is_imc_lead = TRUE OR is_management_member = TRUE)
+       WHERE (role = 'head_management' OR is_management_member = TRUE)
          AND is_active = TRUE
          AND id != $1`,
       [req.user.id]
     );
-    for (const u of notifyUsers.rows) {
+    const { recipients: otherConvenors } = await getActiveImcConvenorRecipients(query, { excludeUserId: req.user.id });
+    const notifyMap = new Map();
+    for (const u of [...mgmtUsers.rows, ...otherConvenors]) {
+      notifyMap.set(u.id, u);
+    }
+    for (const u of notifyMap.values()) {
       await createNotification(u.id, id, 'Priority Escalated',
         `Incident ${incident.reference_id} priority has been escalated by ${escalatedBy}.`,
         'priority_escalated');
@@ -210,12 +216,11 @@ exports.requestRedirect = async (req, res) => {
 
     await client.query('COMMIT');
 
-    // Notify active IMC members
-    const imcMembers = await query(
-      "SELECT id, email, full_name FROM users WHERE (role = 'imc' OR is_imc_member = TRUE OR is_imc_lead = TRUE) AND is_active = TRUE"
-    );
-    for (const m of imcMembers.rows) {
-      await createNotification(m.id, id, 'Redirect Requested',
+    // Notify active IMC Convenor(s) ONLY (with System Admin fallback if zero Convenors — F2.2 A, F2.3 A)
+    const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+    const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+    for (const m of convenors) {
+      await createNotification(m.id, id, `${prefix}Redirect Requested`,
         `${req.user.full_name} (${sourceLabel}) requested redirection for incident ${incident.reference_id}. Reason: "${cleanReason}"`,
         'redirect_requested');
       if (m.email) {
@@ -668,9 +673,10 @@ exports.verifyEmployeeTraining = async (req, res) => {
     await client.query('COMMIT');
 
     if (parseInt(pendingTrainings.rows[0].count) === 0) {
-      const imcMembers = await query("SELECT id FROM users WHERE role = 'imc' AND is_imc_lead = TRUE AND is_active = TRUE");
-      for (const imc of imcMembers.rows) {
-        await createNotification(imc.id, id, 'All Training Verified',
+      const { recipients: convenors, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+      const prefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+      for (const imc of convenors) {
+        await createNotification(imc.id, id, `${prefix}All Training Verified`,
           `All mandated training for incident ${incident.reference_id} has been verified. You can now close the incident.`,
           'training_all_verified');
       }

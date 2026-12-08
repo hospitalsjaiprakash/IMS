@@ -18,6 +18,8 @@ import LettersCard from '../../components/incident-detail/LettersCard';
 import TrainerAssignmentModal from '../../components/incident-detail/TrainerAssignmentModal';
 import TrainerReportModal from '../../components/incident-detail/TrainerReportModal';
 import TrainingProgressCard from '../../components/incident-detail/TrainingProgressCard';
+import ImcMeetingsCard from '../../components/incident-detail/ImcMeetingsCard';
+import LetterFollowupActionCard from '../../components/incident-detail/LetterFollowupActionCard';
 import RedirectionReviewCard from '../../components/incident-detail/RedirectionReviewCard';
 import ImcAssessmentForm from '../../components/incident-detail/ImcAssessmentForm';
 import ClosureSummaryCard from '../../components/incident-detail/ClosureSummaryCard';
@@ -514,11 +516,15 @@ export default function IncidentDetailPage() {
   const hasVerifiedTraining =
     Array.isArray(data?.trainers) &&
     data.trainers.some(t => ['verified', 'verified_by_imc', 'closed'].includes(t.status));
+  const hasVerifiedLetterFollowups =
+    Array.isArray(data?.letters) &&
+    data.letters.some(l => l.requires_followup && ['verified_by_imc', 'closed'].includes(l.followup_status));
   const canMdAct =
     isManagement &&
     user?.id !== incident.reporter_id &&
     incident.status === 'with_head_management' &&
     !hasVerifiedTraining &&
+    !hasVerifiedLetterFollowups &&
     !incident.management_decision;
   const canReopen = (isManagement || isLead) && user?.id !== incident.reporter_id && ['resolved', 'closed'].includes(incident.status);
 
@@ -742,24 +748,44 @@ export default function IncidentDetailPage() {
                 imcFeedbackMutation={imcFeedbackMutation}
               />
 
-              {/* Post-Training Closure Review */}
-              {incident.status === 'with_head_management' && hasVerifiedTraining && (
+              {/* Offline IMC Committee Meetings (Privileged Roles Only — F1.6 A) */}
+              <ImcMeetingsCard
+                incident={incident}
+                meetings={data?.meetings || []}
+                user={user}
+                onRefetch={refetch}
+                onViewAttachment={(att) => setPreviewFile(att)}
+              />
+
+              {/* Privacy-Safe Employee Follow-Up Action Card (Primary Letter Recipient Only — F3.4 A) */}
+              <LetterFollowupActionCard
+                incident={incident}
+                myLetterFollowups={data?.myLetterFollowups || []}
+                onRefetch={refetch}
+                onViewAttachment={(att) => setPreviewFile(att)}
+              />
+
+              {/* Post-Training / Post-Follow-Up Closure Review */}
+              {incident.status === 'with_head_management' && (hasVerifiedTraining || hasVerifiedLetterFollowups) && (
                 <div className="bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 border-2 border-emerald-300 rounded-xl p-4 shadow-sm flex items-center justify-between gap-4 flex-wrap">
                   <div className="space-y-1">
                     <p className="font-bold text-emerald-950 text-sm flex items-center gap-2">
                       <CheckCircle2 size={16} className="text-emerald-600" /> Awaiting Final Management Sign-off &amp; Incident Closure
                     </p>
                     <p className="text-xs text-emerald-800">
-                      Corrective training has been delivered and verified by the IMC. Executive Management final review and official case closure is required.
+                      All mandated follow-up actions / corrective training have been verified by the IMC. Executive Management final review and official case closure is required.
                     </p>
                   </div>
                   {isManagement && (
                     <button
                       type="button"
-                      onClick={() => document.getElementById('step7-training-card')?.scrollIntoView({ behavior: 'smooth' })}
+                      onClick={() => {
+                        const targetId = hasVerifiedTraining ? 'step7-training-card' : 'formal-letters-card';
+                        document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth' });
+                      }}
                       className="btn-primary btn-sm text-xs bg-emerald-700 hover:bg-emerald-800 border-emerald-700 shadow-sm flex items-center gap-1.5 font-semibold"
                     >
-                      Review Training &amp; Close Incident ↓
+                      Review Verified Evidence &amp; Close Incident ↓
                     </button>
                   )}
                 </div>

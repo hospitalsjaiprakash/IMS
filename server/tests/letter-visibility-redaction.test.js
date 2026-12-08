@@ -257,6 +257,7 @@ describe('Portal Letter Visibility Lockdown, Penalty Redaction & QR Incident Sto
         trainerId: trainerUser.id,
         trainingTopic: `Safety Protocol ${tag}`,
         trainingInstructions: `Hands-on refresher ${tag}`,
+        allowedDays: 7,
         letterSubject: `CONFIDENTIAL TRAINER SUBJECT ${tag}`,
         letterBody: `Dear Trainer,\n\nCONFIDENTIAL TRAINER LETTER BODY ${tag}.`,
         traineeIds: [recipientUser.id],

@@ -1,6 +1,37 @@
 const { query } = require('../config/database');
 const { s3Client, isR2Configured } = require('../config/s3');
 const { canUserAccessIncident, isPrivilegedRole } = require('../utils/accessControl');
+const { isPrimaryLetterRecipient } = require('../utils/imcRecipients');
+
+/**
+ * Enforce stage-specific attachment privacy:
+ * - imc_meeting_minutes: strictly privileged roles (IMC, Management, System Admin)
+ * - letter_followup_evidence: privileged roles OR uploader / primary letter recipient only
+ */
+async function canUserAccessAttachmentStage(user, att) {
+  if (!att) return false;
+  if (isPrivilegedRole(user)) return true;
+
+  if (att.stage === 'imc_meeting_minutes') {
+    return false;
+  }
+
+  if (att.stage === 'letter_followup_evidence') {
+    if (att.uploader_id && att.uploader_id === user.id) return true;
+    if (att.letter_id) {
+      const lRes = await query(
+        'SELECT employee_id, recipient_emp_no FROM incident_letters WHERE id = $1 LIMIT 1',
+        [att.letter_id]
+      );
+      if (lRes.rows.length > 0 && isPrimaryLetterRecipient(user, lRes.rows[0])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return true;
+}
 
 /**
  * Get main and sub locations
@@ -128,6 +159,10 @@ exports.downloadAttachment = async (req, res) => {
     } else if (!isPrivilegedRole(req.user) && att.uploader_id !== req.user.id) {
       return res.status(403).json({ error: 'Access denied: You are not authorized to access this attachment.' });
     }
+    const stageAllowed = await canUserAccessAttachmentStage(req.user, att);
+    if (!stageAllowed) {
+      return res.status(403).json({ error: 'Access denied: You are not authorized to access this attachment.' });
+    }
 
     const storedFilename = att.stored_filename;
 
@@ -161,6 +196,10 @@ exports.previewAttachment = async (req, res) => {
       const allowed = await canUserAccessIncident(req.user, att.incident_id);
       if (!allowed) return res.status(403).json({ error: 'Access denied: You are not authorized to access this attachment.' });
     } else if (!isPrivilegedRole(req.user) && att.uploader_id !== req.user.id) {
+      return res.status(403).json({ error: 'Access denied: You are not authorized to access this attachment.' });
+    }
+    const stageAllowed = await canUserAccessAttachmentStage(req.user, att);
+    if (!stageAllowed) {
       return res.status(403).json({ error: 'Access denied: You are not authorized to access this attachment.' });
     }
 
@@ -197,6 +236,10 @@ exports.serveAttachmentFile = async (req, res) => {
       const allowed = await canUserAccessIncident(req.user, att.incident_id);
       if (!allowed) return res.status(403).send('Access denied: You are not authorized to view this attachment.');
     } else if (!isPrivilegedRole(req.user) && att.uploader_id !== req.user.id) {
+      return res.status(403).send('Access denied: You are not authorized to view this attachment.');
+    }
+    const stageAllowed = await canUserAccessAttachmentStage(req.user, att);
+    if (!stageAllowed) {
       return res.status(403).send('Access denied: You are not authorized to view this attachment.');
     }
 

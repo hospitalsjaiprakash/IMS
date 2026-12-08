@@ -20,7 +20,18 @@ function parseBool(val, defaultVal = false) {
   return defaultVal;
 }
 
+function parseEmailList(val) {
+  if (!val || typeof val !== 'string') return [];
+  return [...new Set(
+    val
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  )];
+}
+
 function buildParsedConfig(rawMap = {}) {
+  const managementOfficeEmailsRaw = String(rawMap.management_office_emails || '').trim();
   return {
     hod_reminder_1_days: clampInt(rawMap.hod_reminder_1_days, 5, 1, 30),
     hod_reminder_2_days: clampInt(rawMap.hod_reminder_2_days, 7, 1, 30),
@@ -31,6 +42,9 @@ function buildParsedConfig(rawMap = {}) {
     mgmt_feedback_days: clampInt(rawMap.mgmt_feedback_days, 7, 1, 30),
     auto_reminder_days: clampInt(rawMap.auto_reminder_days, 2, 1, 14),
     otp_validity_minutes: clampInt(rawMap.otp_validity_minutes, 10, 1, 60),
+    followup_escalation_grace_days: clampInt(rawMap.followup_escalation_grace_days, 3, 1, 30),
+    management_office_emails: managementOfficeEmailsRaw,
+    management_office_email_list: parseEmailList(managementOfficeEmailsRaw),
     email_notifications_enabled: parseBool(rawMap.email_notifications_enabled, true),
     maintenance_mode: parseBool(rawMap.maintenance_mode, false),
     raw: rawMap

@@ -90,6 +90,23 @@ const CONFIG_FIELDS = [
     max: 60,
   },
   {
+    key: 'followup_escalation_grace_days',
+    label: 'Follow-Up Escalation Grace Period (Days after Reminder 1)',
+    description: 'Number of days after Overdue Reminder 1 before Reminder 2 escalates to the Management Office (Default: 3 days).',
+    type: 'number',
+    default: '3',
+    min: 1,
+    max: 30,
+  },
+  {
+    key: 'management_office_emails',
+    label: 'Management Office Escalation Email(s)',
+    description: 'Official Management Office email address(es) notified on Reminder 2 when trainer or letter follow-up evidence stays overdue. Separate multiple emails with commas.',
+    type: 'email_list',
+    default: '',
+    placeholder: 'mgmt.office@jphrc.org, director@jphrc.org',
+  },
+  {
     key: 'email_notifications_enabled',
     label: 'Email Notifications',
     description:
@@ -166,6 +183,17 @@ export default function AdminSettingsPage() {
           toast.error(`${f.label} must be between ${f.min} and ${f.max}.`);
           return;
         }
+      } else if (f.type === 'email_list') {
+        const raw = String(draftConfig[f.key] ?? '').trim();
+        if (raw) {
+          const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+          const parts = raw.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+          const bad = parts.filter((em) => !emailRegex.test(em));
+          if (bad.length > 0) {
+            toast.error(`${f.label} contains invalid email address(es): ${bad.join(', ')}`);
+            return;
+          }
+        }
       }
     }
     saveMutation.mutate(draftConfig);
@@ -234,7 +262,7 @@ export default function AdminSettingsPage() {
               </div>
               <p className="text-xs text-slate-500 mt-1 ml-5">{field.description}</p>
             </div>
-            <div className="flex-shrink-0 sm:w-36 flex items-center sm:justify-end">
+            <div className={`flex-shrink-0 ${field.type === 'email_list' ? 'sm:w-72 w-full' : 'sm:w-36'} flex items-center sm:justify-end`}>
               {field.type === 'boolean' ? (
                 (() => {
                   const isEnabled = isFieldEnabled(field);
@@ -268,6 +296,14 @@ export default function AdminSettingsPage() {
                     </button>
                   );
                 })()
+              ) : field.type === 'email_list' ? (
+                <input
+                  type="text"
+                  value={localConfig[field.key] ?? ''}
+                  onChange={(e) => handleChange(field.key, e.target.value)}
+                  placeholder={field.placeholder || 'office@hospital.org'}
+                  className="input text-xs w-full"
+                />
               ) : (
                 <input
                   type="number"

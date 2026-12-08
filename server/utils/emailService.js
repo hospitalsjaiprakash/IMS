@@ -299,6 +299,216 @@ const templates = {
     `)
   }),
 
+  // ── 15. New Incident Intake Alert (IMC Lead / Convenor Only) ──────────────
+  newIncidentConvenor: (incident, convenor, { hasMappedReviewers = true, categoriesLabel = '', isFallback = false } = {}) => {
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const note = hasMappedReviewers
+      ? `Mapped category reviewer(s) have been notified for initial feedback.`
+      : `No category reviewer is currently mapped for this category — the incident has been routed directly to the IMC queue.`;
+    return {
+      subject: `[JPHRC IMS] ${isFallback ? '[Fallback: No Active IMC Convenor] ' : ''}New Incident Logged – ${incident.reference_id}`,
+      html: baseTemplate(`
+        <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(convenor.full_name || 'IMC Convenor')},</p>
+        <h2 style="margin:0 0 18px; color:#0f172a; font-size:21px;">New Incident Logged in JPHRC IMS</h2>
+        ${isFallback ? `<div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:12px 16px; margin-bottom:16px; color:#991b1b; font-size:13px;"><strong>System Admin Fallback Notice:</strong> No active IMC Lead / Convenor is currently assigned. Please assign an IMC Convenor in Users &amp; Mappings.</div>` : ''}
+        <p style="color:#475569; font-size:14px; line-height:1.7;">A new incident has been submitted${categoriesLabel ? ` under <strong>${esc(categoriesLabel)}</strong>` : ''}. ${note}</p>
+        ${incidentCard(esc(incident.reference_id), esc(incident.incident_type), incident.severity, incident.status)}
+        <p style="color:#475569; font-size:13px; line-height:1.6;">Regular IMC Committee members have not been notified automatically and will only be notified if you schedule an IMC meeting or assign an investigation panel.</p>
+      `)
+    };
+  },
+
+  // ── 16. IMC Offline Committee Meeting Scheduled ───────────────────────────
+  imcMeetingScheduled: (incident, member, meeting, scheduledByName, portalUrl) => {
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const timeRange = meeting.endTimeDisplay ? `${meeting.startTimeDisplay} – ${meeting.endTimeDisplay}` : meeting.startTimeDisplay;
+    return {
+      subject: `[JPHRC IMS] IMC Committee Meeting #${meeting.meetingNumber} Scheduled – ${incident.reference_id}`,
+      html: baseTemplate(`
+        <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(member.full_name || 'IMC Member')},</p>
+        <h2 style="margin:0 0 18px; color:#1e3a8a; font-size:21px;">In-Person IMC Committee Meeting Scheduled</h2>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">The IMC Convenor (<strong>${esc(scheduledByName)}</strong>) has scheduled offline IMC Committee Meeting <strong>#${meeting.meetingNumber}</strong> for Incident <strong>${esc(incident.reference_id)}</strong>.</p>
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #4f46e5; border-radius:8px; padding:16px 20px; margin:18px 0; font-size:13.5px; color:#1e293b; line-height:1.7;">
+          <div><strong>Date:</strong> ${esc(meeting.dateDisplay)}</div>
+          <div><strong>Time:</strong> ${esc(timeRange)} IST</div>
+          <div><strong>Venue:</strong> ${esc(meeting.venue)}</div>
+          <div><strong>Agenda:</strong> ${esc(meeting.agenda)}</div>
+        </div>
+        ${portalUrl ? actionButton('View Incident & Meeting Details', portalUrl) : ''}
+      `)
+    };
+  },
+
+  // ── 17. IMC Offline Committee Meeting Rescheduled (Old vs New) ────────────
+  imcMeetingRescheduled: (incident, member, { meetingNumber, oldDetails, newDetails, reason, updatedByName, portalUrl }) => {
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return {
+      subject: `[JPHRC IMS] IMC Committee Meeting #${meetingNumber} Rescheduled – ${incident.reference_id}`,
+      html: baseTemplate(`
+        <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(member.full_name || 'IMC Member')},</p>
+        <h2 style="margin:0 0 18px; color:#b45309; font-size:21px;">IMC Committee Meeting #${meetingNumber} Rescheduled</h2>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">The IMC Convenor (<strong>${esc(updatedByName)}</strong>) has rescheduled the in-person IMC Committee meeting for Incident <strong>${esc(incident.reference_id)}</strong>.</p>
+        <table width="100%" cellpadding="8" cellspacing="0" style="border-collapse:collapse; margin:16px 0; font-size:13px; border:1px solid #e2e8f0;">
+          <tr style="background:#f1f5f9;">
+            <th align="left" style="border-bottom:1px solid #e2e8f0;">Field</th>
+            <th align="left" style="border-bottom:1px solid #e2e8f0; color:#64748b;">Previous</th>
+            <th align="left" style="border-bottom:1px solid #e2e8f0; color:#065f46;">Updated</th>
+          </tr>
+          <tr><td style="border-bottom:1px solid #f1f5f9;"><strong>Date</strong></td><td style="border-bottom:1px solid #f1f5f9; color:#64748b;">${esc(oldDetails.dateDisplay)}</td><td style="border-bottom:1px solid #f1f5f9; font-weight:600; color:#0f172a;">${esc(newDetails.dateDisplay)}</td></tr>
+          <tr><td style="border-bottom:1px solid #f1f5f9;"><strong>Time (IST)</strong></td><td style="border-bottom:1px solid #f1f5f9; color:#64748b;">${esc(oldDetails.timeDisplay)}</td><td style="border-bottom:1px solid #f1f5f9; font-weight:600; color:#0f172a;">${esc(newDetails.timeDisplay)}</td></tr>
+          <tr><td style="border-bottom:1px solid #f1f5f9;"><strong>Venue</strong></td><td style="border-bottom:1px solid #f1f5f9; color:#64748b;">${esc(oldDetails.venue)}</td><td style="border-bottom:1px solid #f1f5f9; font-weight:600; color:#0f172a;">${esc(newDetails.venue)}</td></tr>
+          <tr><td><strong>Agenda</strong></td><td style="color:#64748b;">${esc(oldDetails.agenda)}</td><td style="font-weight:600; color:#0f172a;">${esc(newDetails.agenda)}</td></tr>
+        </table>
+        ${reason ? `<p style="color:#475569; font-size:13px;"><strong>Reason:</strong> ${esc(reason)}</p>` : ''}
+        ${portalUrl ? actionButton('View Updated Meeting', portalUrl) : ''}
+      `)
+    };
+  },
+
+  // ── 18. IMC Offline Committee Meeting Cancelled ───────────────────────────
+  imcMeetingCancelled: (incident, member, { meetingNumber, dateDisplay, timeDisplay, venue, reason, cancelledByName }) => {
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return {
+      subject: `[JPHRC IMS] IMC Committee Meeting #${meetingNumber} Cancelled – ${incident.reference_id}`,
+      html: baseTemplate(`
+        <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(member.full_name || 'IMC Member')},</p>
+        <h2 style="margin:0 0 18px; color:#991b1b; font-size:21px;">IMC Committee Meeting #${meetingNumber} Cancelled</h2>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">The in-person IMC Committee meeting for Incident <strong>${esc(incident.reference_id)}</strong> (${esc(dateDisplay)} at ${esc(timeDisplay)} IST, Venue: ${esc(venue)}) has been cancelled by <strong>${esc(cancelledByName)}</strong>.</p>
+        <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:14px 18px; margin:18px 0; color:#991b1b; font-size:13.5px;">
+          <strong>Cancellation Reason:</strong> ${esc(reason)}
+        </div>
+      `)
+    };
+  },
+
+  // ── 19. IMC Meeting 1-Day-Before Reminder (08:00 AM) ──────────────────────
+  imcMeetingReminder: (incident, member, meeting, portalUrl) => {
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const timeRange = meeting.endTimeDisplay ? `${meeting.startTimeDisplay} – ${meeting.endTimeDisplay}` : meeting.startTimeDisplay;
+    return {
+      subject: `[JPHRC IMS] Reminder: IMC Committee Meeting Tomorrow (${meeting.dateDisplay}) – ${incident.reference_id}`,
+      html: baseTemplate(`
+        <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(member.full_name || 'IMC Member')},</p>
+        <h2 style="margin:0 0 18px; color:#1e3a8a; font-size:21px;">Reminder: IMC Meeting Scheduled Tomorrow</h2>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">This is a 1-day-before reminder for offline IMC Committee Meeting <strong>#${meeting.meetingNumber}</strong> regarding Incident <strong>${esc(incident.reference_id)}</strong>.</p>
+        <div style="background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #2563eb; border-radius:8px; padding:16px 20px; margin:18px 0; font-size:13.5px; color:#1e293b; line-height:1.7;">
+          <div><strong>Date:</strong> ${esc(meeting.dateDisplay)}</div>
+          <div><strong>Time:</strong> ${esc(timeRange)} IST</div>
+          <div><strong>Venue:</strong> ${esc(meeting.venue)}</div>
+          <div><strong>Agenda:</strong> ${esc(meeting.agenda)}</div>
+        </div>
+        ${portalUrl ? actionButton('Open Incident Dossier', portalUrl) : ''}
+      `)
+    };
+  },
+
+  // ── 20. Follow-Up Deadline Updated (Trainer or Letter Follow-Up) ──────────
+  followupDeadlineUpdated: ({ recipientName, referenceId, itemLabel, oldDueDateDisplay, newDueDateDisplay, newAllowedDays, reason, updatedByName, portalUrl }) => {
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return {
+      subject: `[JPHRC IMS] Updated Due Date for ${itemLabel} – ${referenceId}`,
+      html: baseTemplate(`
+        <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(recipientName || 'Staff Member')},</p>
+        <h2 style="margin:0 0 18px; color:#1e3a8a; font-size:21px;">Action Deadline Updated</h2>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">The IMC Lead / Convenor (<strong>${esc(updatedByName)}</strong>) has updated the allowed time limit for your pending <strong>${esc(itemLabel)}</strong> under Incident <strong>${esc(referenceId)}</strong>.</p>
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #2563eb; border-radius:8px; padding:14px 18px; margin:18px 0; font-size:13.5px; color:#1e293b; line-height:1.7;">
+          ${oldDueDateDisplay ? `<div><strong>Previous Due Date:</strong> ${esc(oldDueDateDisplay)}</div>` : ''}
+          <div><strong>New Due Date:</strong> ${esc(newDueDateDisplay)} (${esc(newAllowedDays)} day(s))</div>
+          <div><strong>Reason:</strong> ${esc(reason)}</div>
+        </div>
+        <p style="color:#475569; font-size:13px;">Please complete the required action and submit your evidence in the IMS portal on or before the updated due date.</p>
+        ${portalUrl ? actionButton('Open Incident in IMS', portalUrl) : ''}
+      `)
+    };
+  },
+
+  // ── 21. Follow-Up Overdue Reminder 1 (Employee / Trainer) ─────────────────
+  followupReminder1: ({ recipientName, referenceId, itemLabel, dueDateDisplay, overdueDays, portalUrl }) => {
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return {
+      subject: `[JPHRC IMS] Overdue Reminder: Pending ${itemLabel} Evidence – ${referenceId}`,
+      html: baseTemplate(`
+        <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(recipientName || 'Staff Member')},</p>
+        <h2 style="margin:0 0 18px; color:#b45309; font-size:21px;">Overdue Action Reminder</h2>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">The submission deadline for your assigned <strong>${esc(itemLabel)}</strong> under Incident <strong>${esc(referenceId)}</strong> passed on <strong>${esc(dueDateDisplay)}</strong> (${esc(overdueDays)} day(s) overdue) and no outcome/evidence has been submitted yet.</p>
+        <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:14px 18px; margin:18px 0; color:#92400e; font-size:13px; line-height:1.6;">
+          <strong>Immediate Action Required:</strong> Please sign in to the IMS portal (or activate your IMS account via <em>Create Account</em> using your official HR email if you haven't registered yet) and upload your completion evidence right away. Continued non-submission will be escalated to the Management Office.
+        </div>
+        ${portalUrl ? actionButton('Submit Evidence in IMS', portalUrl) : ''}
+      `)
+    };
+  },
+
+  // ── 22. Follow-Up Reminder 2 Escalation (Employee / Trainer) ──────────────
+  followupReminder2Employee: ({ recipientName, referenceId, itemLabel, dueDateDisplay, overdueDays, portalUrl }) => {
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return {
+      subject: `[JPHRC IMS] FINAL ESCALATION NOTICE: Overdue ${itemLabel} – ${referenceId}`,
+      html: baseTemplate(`
+        <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(recipientName || 'Staff Member')},</p>
+        <h2 style="margin:0 0 18px; color:#991b1b; font-size:21px;">Final Reminder — Escalated to Management Office</h2>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">Despite our earlier overdue reminder, your required <strong>${esc(itemLabel)}</strong> evidence for Incident <strong>${esc(referenceId)}</strong> (Due: <strong>${esc(dueDateDisplay)}</strong>, now <strong>${esc(overdueDays)} day(s) overdue</strong>) has still not been submitted.</p>
+        <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:14px 18px; margin:18px 0; color:#991b1b; font-size:13px; line-height:1.6;">
+          <strong>Notice:</strong> This matter has now been formally escalated to the <strong>Management Office</strong> and the IMC Convenor. Please log in to IMS immediately and submit your required evidence.
+        </div>
+        ${portalUrl ? actionButton('Submit Evidence Now', portalUrl) : ''}
+      `)
+    };
+  },
+
+  // ── 23. Follow-Up Reminder 2 Escalation (Management Office Email) ─────────
+  followupReminder2ManagementOffice: ({ referenceId, itemLabel, assigneeName, assigneeEmpId, assigneeDepartment, dueDateDisplay, overdueDays, allowedDays, portalUrl }) => {
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return {
+      subject: `[JPHRC IMS] Escalation to Management Office: Overdue ${itemLabel} – ${referenceId}`,
+      html: baseTemplate(`
+        <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear Management Office,</p>
+        <h2 style="margin:0 0 18px; color:#991b1b; font-size:21px;">Overdue Follow-Up Action Escalation</h2>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">This is an automated escalation notice from JPHRC IMS. A mandatory <strong>${esc(itemLabel)}</strong> follow-up remains unsubmitted even after the initial overdue reminder.</p>
+        <div style="background:#fef2f2; border:1px solid #fecaca; border-left:4px solid #dc2626; border-radius:8px; padding:16px 20px; margin:18px 0; font-size:13.5px; color:#1e293b; line-height:1.7;">
+          <div><strong>Incident Reference:</strong> ${esc(referenceId)}</div>
+          <div><strong>Action Type:</strong> ${esc(itemLabel)}</div>
+          <div><strong>Assigned Staff:</strong> ${esc(assigneeName)}${assigneeEmpId ? ` (${esc(assigneeEmpId)})` : ''}${assigneeDepartment ? ` — ${esc(assigneeDepartment)}` : ''}</div>
+          <div><strong>Allowed Limit:</strong> ${esc(allowedDays || '—')} day(s)</div>
+          <div><strong>Due Date:</strong> ${esc(dueDateDisplay)} (${esc(overdueDays)} day(s) overdue)</div>
+        </div>
+        ${portalUrl ? actionButton('View Incident in IMS', portalUrl) : ''}
+      `)
+    };
+  },
+
+  // ── 24. Letter Follow-Up Evidence Submitted (to IMC Convenor) ─────────────
+  letterFollowupSubmitted: (incident, convenor, employeeName, portalUrl) => {
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return {
+      subject: `[JPHRC IMS] Follow-Up Evidence Submitted – ${incident.reference_id}`,
+      html: baseTemplate(`
+        <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(convenor.full_name || 'IMC Convenor')},</p>
+        <h2 style="margin:0 0 18px; color:#065f46; font-size:21px;">Follow-Up Evidence Submitted for Review</h2>
+        <p style="color:#475569; font-size:14px; line-height:1.7;"><strong>${esc(employeeName)}</strong> has submitted follow-up outcome notes and supporting evidence for a formal directive under Incident <strong>${esc(incident.reference_id)}</strong>. Please review and either verify or request rework.</p>
+        ${portalUrl ? actionButton('Review Follow-Up Evidence', portalUrl) : ''}
+      `)
+    };
+  },
+
+  // ── 25. Follow-Up Rework Requested (to Employee / Trainer) ────────────────
+  followupReworkRequested: ({ recipientName, referenceId, itemLabel, reworkNotes, newDueDateDisplay, portalUrl }) => {
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return {
+      subject: `[JPHRC IMS] Action Required: Rework Requested on ${itemLabel} – ${referenceId}`,
+      html: baseTemplate(`
+        <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(recipientName || 'Staff Member')},</p>
+        <h2 style="margin:0 0 18px; color:#b45309; font-size:21px;">Rework / Additional Evidence Requested</h2>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">The IMC Lead / Convenor reviewed your submitted <strong>${esc(itemLabel)}</strong> evidence for Incident <strong>${esc(referenceId)}</strong> and requested rework / additional documentation.</p>
+        <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:14px 18px; margin:18px 0; color:#92400e; font-size:13.5px; line-height:1.6;">
+          <div><strong>IMC Remarks:</strong> ${esc(reworkNotes)}</div>
+          ${newDueDateDisplay ? `<div style="margin-top:6px;"><strong>Revised Submission Due Date:</strong> ${esc(newDueDateDisplay)}</div>` : ''}
+        </div>
+        ${portalUrl ? actionButton('Resubmit Evidence in IMS', portalUrl) : ''}
+      `)
+    };
+  },
+
 };
 
 // ─── Email Validation Helper ───────────────────────────────────────────────────

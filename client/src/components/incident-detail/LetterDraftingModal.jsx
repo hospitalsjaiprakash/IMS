@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { FileText, Save, Eye, User } from 'lucide-react';
+import { FileText, Save, Eye, User, AlertTriangle, Clock } from 'lucide-react';
 import { Modal, Spinner } from '../ui';
 import { lettersApi } from '../../api';
 import { formatDate, getApiErrorMessage } from '../../utils/helpers';
@@ -32,6 +32,10 @@ export default function LetterDraftingModal({
   const [recipientDepartment, setRecipientDepartment] = useState('');
   const [recipientDesignation, setRecipientDesignation] = useState('');
   const [ccList, setCcList] = useState([]);
+  const [requiresFollowup, setRequiresFollowup] = useState(false);
+  const [followupAllowedDays, setFollowupAllowedDays] = useState('7');
+  const [followupInstructions, setFollowupInstructions] = useState('');
+  const [recipientIsRegistered, setRecipientIsRegistered] = useState(null);
   const [qrCodeUrl, setQrCodeUrl] = useState('');
   const [incidentUrl, setIncidentUrl] = useState('');
   const [activeTab, setActiveTab] = useState('editor'); // 'editor' | 'preview'
@@ -55,6 +59,9 @@ export default function LetterDraftingModal({
         setRecipientEmail(def.recipientEmail || '');
         setRecipientDepartment(def.recipientDepartment || '');
         setRecipientDesignation(def.recipientDesignation || '');
+        if (typeof def.recipientIsRegistered === 'boolean') {
+          setRecipientIsRegistered(def.recipientIsRegistered);
+        }
         if (def.qrCodeUrl || def.qrCodeData) {
           setQrCodeUrl(def.qrCodeUrl || def.qrCodeData);
         }
@@ -96,6 +103,14 @@ export default function LetterDraftingModal({
       setRecipientDesignation(existingLetter.recipient_designation || existingLetter.employee_designation || '');
 
       setCcList(Array.isArray(existingLetter.cc_list || existingLetter.cc_recipients) ? (existingLetter.cc_list || existingLetter.cc_recipients) : []);
+      setRequiresFollowup(Boolean(existingLetter.requires_followup));
+      setFollowupAllowedDays(existingLetter.followup_allowed_days ? String(existingLetter.followup_allowed_days) : '7');
+      setFollowupInstructions(existingLetter.followup_instructions || '');
+      setRecipientIsRegistered(
+        typeof existingLetter.recipient_is_registered === 'boolean'
+          ? existingLetter.recipient_is_registered
+          : null
+      );
       setQrCodeUrl(existingLetter.qr_code_data || existingLetter.qr_code_url || '');
     } else {
       const targetEmpId = initialEmployee?.employee_id || initialEmployee?.id || responsibleEmployees[0]?.employee_id || responsibleEmployees[0]?.id || '';
@@ -107,12 +122,16 @@ export default function LetterDraftingModal({
       setRecipientEmail(targetEmpObj.email || '');
       setRecipientDepartment(targetEmpObj.department || targetEmpObj.department_name || '');
       setRecipientDesignation(targetEmpObj.designation || '');
+      setRecipientIsRegistered(typeof targetEmpObj.is_registered === 'boolean' ? targetEmpObj.is_registered : null);
 
       setRefNumber('');
       setLetterDate(new Date().toISOString().split('T')[0]);
       setSubject('');
       setBodyContent('');
       setCcList([]);
+      setRequiresFollowup(false);
+      setFollowupAllowedDays('7');
+      setFollowupInstructions('');
       setQrCodeUrl('');
 
       if (targetEmpId) {
@@ -131,11 +150,13 @@ export default function LetterDraftingModal({
       setRecipientEmail(emp.email || '');
       setRecipientDepartment(emp.department || emp.department_name || '');
       setRecipientDesignation(emp.designation || '');
+      setRecipientIsRegistered(typeof emp.is_registered === 'boolean' ? emp.is_registered : null);
     } else {
       setRecipientEmpNo('');
       setRecipientEmail('');
       setRecipientDepartment('');
       setRecipientDesignation('');
+      setRecipientIsRegistered(null);
     }
     if (empId) {
       loadMetadataDefaults(empId, { preserveRefAndDate: Boolean(refNumber) });
@@ -165,6 +186,15 @@ export default function LetterDraftingModal({
       return;
     }
 
+    let parsedFollowupDays = null;
+    if (requiresFollowup) {
+      parsedFollowupDays = parseInt(String(followupAllowedDays || '').trim(), 10);
+      if (!Number.isInteger(parsedFollowupDays) || parsedFollowupDays < 1 || parsedFollowupDays > 365) {
+        toast.error('Please enter a valid number of Allowed Days (1 to 365) for follow-up action.');
+        return;
+      }
+    }
+
     setIsSaving(true);
     const cleanEmpNo = recipientEmpNo || selectedEmployeeObj.emp_id || selectedEmployeeObj.employee_code || selectedEmployeeObj.employee_no || (selectedEmployeeObj.employee_id && !isUuid(selectedEmployeeObj.employee_id) ? selectedEmployeeObj.employee_id : '');
 
@@ -186,7 +216,10 @@ export default function LetterDraftingModal({
         bodyContent,
         penaltyAmount: null,
         penaltyAmountWords: null,
-        ccList
+        ccList,
+        requiresFollowup,
+        followupAllowedDays: requiresFollowup ? parsedFollowupDays : null,
+        followupInstructions: requiresFollowup ? (followupInstructions.trim() || null) : null
       });
 
       toast.success(existingLetter ? 'Letter draft updated.' : 'Letter draft saved successfully.');
@@ -414,6 +447,81 @@ export default function LetterDraftingModal({
                 className="textarea font-sans text-xs leading-relaxed"
                 placeholder={'Dear [Name / Doctor],\n\nWrite the complete official letter content here...'}
               />
+            </div>
+
+            {/* Follow-Up Action & Evidence Tracking (Decided by IMC while drafting) */}
+            <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/40 space-y-3">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <Clock size={14} className="text-amber-600" />
+                    Follow-Up Action Required?
+                  </span>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    Enable if the addressed employee must complete an action and upload evidence in IMS within a fixed number of days.
+                  </p>
+                </div>
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setRequiresFollowup(false)}
+                    className={`px-3 py-1 rounded-md transition-colors ${!requiresFollowup ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                  >
+                    No
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRequiresFollowup(true)}
+                    className={`px-3 py-1 rounded-md transition-colors ${requiresFollowup ? 'bg-amber-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                  >
+                    Yes — Track Follow-Up
+                  </button>
+                </div>
+              </div>
+
+              {requiresFollowup && (
+                <div className="space-y-3 pt-2 border-t border-amber-200/70">
+                  {recipientIsRegistered === false && (
+                    <div className="p-2.5 rounded-lg bg-amber-100/80 border border-amber-300 text-[11px] text-amber-950 flex items-start gap-2">
+                      <AlertTriangle size={14} className="text-amber-700 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Employee Not Registered in IMS Yet:</strong> You can still dispatch this letter. The dispatch email and reminders will instruct them to activate their IMS account using their official HR email so they can upload follow-up evidence themselves.
+                      </span>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="field-label field-required text-xs">Allowed Days (1–365)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="365"
+                        value={followupAllowedDays}
+                        onChange={(e) => setFollowupAllowedDays(e.target.value)}
+                        className="input text-xs font-semibold"
+                        placeholder="e.g. 7"
+                      />
+                      <span className="text-[10px] text-slate-500 mt-0.5 block">
+                        Countdown starts once Executive Management approves &amp; dispatches this letter.
+                      </span>
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="field-label text-xs">Action / Evidence Expected (Optional — Non-Confidential)</label>
+                      <input
+                        type="text"
+                        maxLength={500}
+                        value={followupInstructions}
+                        onChange={(e) => setFollowupInstructions(e.target.value)}
+                        className="input text-xs"
+                        placeholder="e.g. Submit signed acknowledgment & revised checklist compliance proof"
+                      />
+                      <span className="text-[10px] text-slate-500 mt-0.5 block">
+                        Shown on the employee&apos;s portal action card without revealing locked letter contents or penalty details.
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* CC List Management — Active Employee Search Only */}

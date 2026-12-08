@@ -35,8 +35,13 @@ export default function CaseStoryFeed({
         'LETTERS_APPROVED_DISPATCHED',
         'INCIDENT_CLOSED',
         'MGMT_TRAINING_CLOSED',
+        'MGMT_FOLLOWUP_CLOSED',
         'REDIRECT_APPROVED',
         'REDIRECT_REJECTED',
+        'IMC_MEETING_SCHEDULED',
+        'IMC_MEETING_RESCHEDULED',
+        'IMC_MEETING_COMPLETED',
+        'IMC_MEETING_CANCELLED',
       ].includes(e.event_type));
     } else if (filterMode === 'investigation') {
       list = list.filter(e => [
@@ -58,6 +63,12 @@ export default function CaseStoryFeed({
         'LETTERS_SUBMITTED_TO_MGMT',
         'LETTERS_RETURNED_FOR_REVISION',
         'LETTERS_APPROVED_DISPATCHED',
+        'LETTER_FOLLOWUP_SUBMITTED',
+        'LETTER_FOLLOWUP_VERIFIED',
+        'LETTER_FOLLOWUP_REWORK_REQUESTED',
+        'FOLLOWUP_DEADLINE_MODIFIED',
+        'FOLLOWUP_REMINDER_1_SENT',
+        'FOLLOWUP_REMINDER_2_ESCALATED',
       ].includes(e.event_type));
     }
 

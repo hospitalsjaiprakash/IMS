@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { incidentsApi, authApi } from '../../api';
+import { incidentsApi, authApi, meetingsApi } from '../../api';
 import { useAuthStore } from '../../store/authStore';
 import { StatCard, Spinner, EmptyState, Alert, SeverityBadge, StatusBadge } from '../../components/ui';
 import { IncidentOverviewCards } from '../../components/dashboard/IncidentOverviewCards';
@@ -9,9 +9,9 @@ import { AccountabilityPipelineStepper } from '../../components/dashboard/Accoun
 import { MonthlySeverityCharts } from '../../components/dashboard/MonthlySeverityCharts';
 import { CategoryAnalyticsTable } from '../../components/dashboard/CategoryAnalyticsTable';
 import {
-  CheckCircle, Timer, Paperclip, Search, Users, ShieldCheck, FileText, Eye, RefreshCw
+  CheckCircle, Timer, Paperclip, Search, Users, ShieldCheck, FileText, Eye, RefreshCw, Calendar, Clock, MapPin
 } from 'lucide-react';
-import { formatDate, formatDuration } from '../../utils/helpers';
+import { formatDate, formatDuration, formatHHMM12h } from '../../utils/helpers';
 
 export default function ImcDashboard() {
   const { user } = useAuthStore();
@@ -48,6 +48,14 @@ export default function ImcDashboard() {
     queryFn: () => incidentsApi.list({ page: 1, limit: 5 }).then(r => r.data?.incidents || []),
     enabled: activeTab === 'overview',
     staleTime: 10000,
+  });
+
+  // 2b. Fetch upcoming offline IMC committee meetings for Overview tab (F1.6 A)
+  const { data: upcomingMeetings = [] } = useQuery({
+    queryKey: ['upcoming-imc-meetings'],
+    queryFn: () => meetingsApi.getUpcoming().then(r => r.data || []),
+    enabled: activeTab === 'overview',
+    staleTime: 15000,
   });
 
   // 3. Fetch committee members when on Members tab
@@ -180,6 +188,73 @@ export default function ImcDashboard() {
           <div className="space-y-5">
             <IncidentOverviewCards totals={totals} mode="all" showSecondaryPills={true} />
             <AccountabilityPipelineStepper totals={totals} title="Review & Accountability" mgmtLabel="3. Mgmt Feedback" />
+          </div>
+
+          {/* Upcoming Offline IMC Committee Meetings (F1.6 A) */}
+          <div className="card overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-indigo-50/50">
+              <div className="flex items-center gap-2">
+                <Calendar size={16} className="text-indigo-600" />
+                <h3 className="text-sm font-semibold text-slate-800">Upcoming IMC Committee Meetings</h3>
+                {upcomingMeetings.length > 0 && (
+                  <span className="text-[11px] font-bold bg-indigo-100 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
+                    {upcomingMeetings.length}
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] text-slate-500">Offline in-person sessions</span>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {upcomingMeetings.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-400">
+                  No upcoming offline IMC committee meetings scheduled.
+                </div>
+              ) : upcomingMeetings.map((mtg) => {
+                const timeRange = mtg.end_time
+                  ? `${formatHHMM12h(mtg.start_time)} – ${formatHHMM12h(mtg.end_time)}`
+                  : formatHHMM12h(mtg.start_time);
+                return (
+                  <div
+                    key={mtg.id}
+                    onClick={() => navigate(`/incidents/${encodeURIComponent(mtg.incident_id)}`)}
+                    className="flex items-center justify-between gap-4 px-5 py-3 hover:bg-slate-50 cursor-pointer transition-colors"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-xs font-bold text-indigo-700">{mtg.reference_id}</span>
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          Meeting #{mtg.meeting_number} · {mtg.status}
+                        </span>
+                        <span className="text-xs font-semibold text-slate-800 truncate">
+                          {mtg.agenda}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3 flex-wrap text-[11px] text-slate-500">
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar size={11} className="text-indigo-500" /> {formatDate(mtg.meeting_date)}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Clock size={11} className="text-indigo-500" /> {timeRange} IST
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin size={11} className="text-indigo-500" /> {mtg.venue}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/incidents/${encodeURIComponent(mtg.incident_id)}`);
+                      }}
+                      className="flex items-center gap-1 px-3 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg text-xs font-medium border border-indigo-200 shrink-0"
+                    >
+                      <Eye size={13} /> Open Case
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           {/* Recent Incidents */}

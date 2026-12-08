@@ -684,7 +684,7 @@ function buildLetterHtml({ letter, incident = {}, approvers = {}, qrCodeDataUrl 
  * Concise Email Dispatch Notification Body
  * The official letterhead is attached as a signed A4 PDF
  */
-function buildEmailDispatchNoticeHtml({ letter, incident, portalUrl, ccRecipient = null }) {
+function buildEmailDispatchNoticeHtml({ letter, incident, portalUrl, ccRecipient = null, followupInfo = null }) {
   const refNumber = escapeHtml(letter.reference_number || letter.ref_number || '');
   const recipientName = escapeHtml(letter.recipient_name || letter.employee_name || 'Staff Member');
   const subject = escapeHtml(letter.subject || 'Incident Management Notice');
@@ -695,6 +695,19 @@ function buildEmailDispatchNoticeHtml({ letter, incident, portalUrl, ccRecipient
   const introParagraph = ccRecipient
     ? `You have been copied (<strong>CC</strong>) for information and record on the official communication letter issued to <strong>${recipientName}</strong> regarding incident <strong>${incRef}</strong>:`
     : `Please be informed that Executive Management and the Incident Management Committee have concluded the review for incident <strong>${incRef}</strong> and formally issued the following directive:`;
+
+  const hasFollowupBox = !ccRecipient && followupInfo && followupInfo.dueDateDisplay;
+  const followupCalloutHtml = hasFollowupBox
+    ? `
+        <div style="background: #fffbeb; border: 1px solid #fcd34d; border-left: 4px solid #d97706; border-radius: 6px; padding: 14px 16px; margin: 18px 0; font-size: 13px; color: #78350f; line-height: 1.6;">
+          <div style="font-weight: 700; color: #92400e; margin-bottom: 4px;">⏰ Mandatory Follow-Up Action &amp; Evidence Required</div>
+          <div><strong>Allowed Time Limit:</strong> ${escapeHtml(followupInfo.allowedDays)} day(s) &nbsp;•&nbsp; <strong>Due Date:</strong> ${escapeHtml(followupInfo.dueDateDisplay)}</div>
+          ${followupInfo.instructions ? `<div style="margin-top: 4px;"><strong>Action Expected:</strong> ${escapeHtml(followupInfo.instructions)}</div>` : ''}
+          <div style="margin-top: 6px; font-size: 12px; color: #92400e;">
+            Please log in to the JPHRC IMS portal (if you have not activated your IMS account yet, click <strong>Create Account</strong> on the sign-in screen using your official HR email) and submit your completion outcome and supporting evidence on or before the due date.
+          </div>
+        </div>`
+    : '';
 
   return `
     <div style="max-width: 620px; margin: 0 auto; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; background: #ffffff; color: #1e293b; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);">
@@ -728,13 +741,15 @@ function buildEmailDispatchNoticeHtml({ letter, incident, portalUrl, ccRecipient
           📎 <strong>Official Signed Letter Attached:</strong> The complete directive on authentic hospital letterhead has been generated, digitally verified, and attached to this email as a PDF document (<code>${refNumber}.pdf</code>).
         </div>
 
+        ${followupCalloutHtml}
+
         <p style="font-size: 12.5px; color: #64748b;">
           You can also access the full incident timeline and institutional records directly on the hospital intranet:
         </p>
 
         <div style="text-align: center; margin: 24px 0 16px 0;">
           <a href="${safePortalUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background: #146537; color: #ffffff; text-decoration: none; padding: 10px 22px; border-radius: 6px; font-size: 13px; font-weight: 600;">
-            View Incident Record in IMS
+            ${hasFollowupBox ? 'Open Incident & Submit Evidence in IMS' : 'View Incident Record in IMS'}
           </a>
         </div>
 

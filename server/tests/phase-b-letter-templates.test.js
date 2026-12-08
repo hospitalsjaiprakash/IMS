@@ -273,6 +273,7 @@ describe('Manual Letter Drafting, Salutation-in-Body, CC with Department & Retir
       .send({
         trainerId: trainerUser.id,
         trainingTopic: 'IV Cannulation SOP',
+        allowedDays: 7,
         traineeIds: [empUser.id]
       })
       .expect(400);
@@ -284,6 +285,7 @@ describe('Manual Letter Drafting, Salutation-in-Body, CC with Department & Retir
       .send({
         trainerId: trainerUser.id,
         trainingTopic: 'IV Cannulation SOP',
+        allowedDays: 7,
         referenceNumber: trDefRes.body.referenceNumber,
         letterDate: trDefRes.body.letterDate,
         letterSubject: `Manual Trainer Appointment — ${trRefId}`,

@@ -3,12 +3,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   GraduationCap, CheckCircle2, Clock, Download, Eye,
   ShieldCheck, UserCheck, Award, Users, RefreshCw, FileText, Printer,
-  MapPin, Lightbulb
+  MapPin, Lightbulb, CalendarClock
 } from 'lucide-react';
 import { Modal, Spinner, Alert, ConfirmDialog } from '../ui';
 import { trainersApi, attachmentsApi, lettersApi } from '../../api';
-import { formatDate, getApiErrorMessage } from '../../utils/helpers';
+import { addDaysToIsoDate, diffIsoDaysFromTodayIst, formatDate, getApiErrorMessage, getTodayIstIsoDate } from '../../utils/helpers';
 import { formatCcDisplay } from './CcEmployeePicker';
+import ModifyDeadlineModal from './ModifyDeadlineModal';
 import toast from 'react-hot-toast';
 
 export default function TrainingProgressCard({
@@ -24,6 +25,9 @@ export default function TrainingProgressCard({
   const [verifyNotes, setVerifyNotes] = useState('');
   const [reworkModal, setReworkModal] = useState(false);
   const [reworkReason, setReworkReason] = useState('');
+  const [reworkNewDays, setReworkNewDays] = useState('');
+  const [modifyDeadlineTarget, setModifyDeadlineTarget] = useState(null);
+  const [isModifyingDeadline, setIsModifyingDeadline] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [downloadingLetterId, setDownloadingLetterId] = useState(null);
@@ -32,10 +36,8 @@ export default function TrainingProgressCard({
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
 
   const isPrivileged = ['system_admin', 'imc', 'head_management'].includes(user?.role);
-  const isImcLead = Boolean(
-    (user?.role === 'imc' && (user?.is_imc_lead || user?.isImcLead)) ||
-    user?.role === 'system_admin'
-  );
+  const isStrictConvenor = Boolean(user?.role === 'imc' && (user?.is_imc_lead || user?.isImcLead));
+  const isImcLead = Boolean(isStrictConvenor || user?.role === 'system_admin');
   const isMgmtUser = Boolean(
     user?.role === 'head_management' ||
     user?.role === 'system_admin'
@@ -100,17 +102,38 @@ export default function TrainingProgressCard({
       await trainersApi.imcVerify(incident.id, {
         assignmentId: activeAssignment?.id,
         action: 'REWORK',
-        reviewNotes: reworkReason.trim()
+        reviewNotes: reworkReason.trim(),
+        newAllowedDays: reworkNewDays.trim() ? Number(reworkNewDays.trim()) : undefined,
       });
       toast.success('Training returned to Trainer for follow-up session.');
       setReworkModal(false);
       setReworkReason('');
+      setReworkNewDays('');
       invalidateTrainingQueries();
       if (onRefetch) onRefetch();
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to return training for rework.');
     } finally {
       setIsVerifying(false);
+    }
+  };
+
+  const handleModifyTrainerDeadline = async ({ allowedDays, reason }) => {
+    if (!modifyDeadlineTarget) return;
+    setIsModifyingDeadline(true);
+    try {
+      const res = await trainersApi.modifyDeadline(incident.id, modifyDeadlineTarget.id, {
+        allowedDays,
+        reason,
+      });
+      toast.success(res.data?.message || 'Training deadline updated.');
+      setModifyDeadlineTarget(null);
+      invalidateTrainingQueries();
+      if (onRefetch) onRefetch();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to modify training deadline.'));
+    } finally {
+      setIsModifyingDeadline(false);
     }
   };
 
@@ -271,8 +294,9 @@ export default function TrainingProgressCard({
                 <Clock size={14} className="text-blue-600" /> Hands-on Training Session in Progress
               </p>
               <p className="text-blue-700 text-[11px] leading-relaxed">
-                Assigned Trainer: <strong>{activeAssignment.trainer_name}</strong> ({activeAssignment.trainer_code || 'Staff'}). Target Date:{' '}
-                {activeAssignment.target_completion_date ? formatDate(activeAssignment.target_completion_date) : 'Open'}.
+                Assigned Trainer: <strong>{activeAssignment.trainer_name}</strong> ({activeAssignment.trainer_code || 'Staff'}). Due Date:{' '}
+                <strong>{activeAssignment.target_completion_date ? formatDate(activeAssignment.target_completion_date) : 'Open'}</strong>
+                {activeAssignment.allowed_days ? ` (${activeAssignment.allowed_days} days)` : ''}.
               </p>
               {activeAssignment.trainee_name && (
                 <p className="text-blue-800 text-[11px] font-semibold">
@@ -307,7 +331,11 @@ export default function TrainingProgressCard({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setReworkModal(true)}
+                  onClick={() => {
+                    setReworkReason('');
+                    setReworkNewDays(activeAssignment?.allowed_days ? String(activeAssignment.allowed_days) : '');
+                    setReworkModal(true);
+                  }}
                   className="btn-secondary btn-sm text-xs text-rose-700 hover:bg-rose-50 border-rose-200"
                 >
                   <RefreshCw size={12} /> Request Follow-Up / Re-session
@@ -387,6 +415,55 @@ export default function TrainingProgressCard({
                     Instructions: &quot;{t.instructions}&quot;
                   </p>
                 )}
+                {(t.target_completion_date || t.target_date || t.allowed_days) && (() => {
+                  const dueIso = t.target_completion_date || t.target_date;
+                  const daysDiff = diffIsoDaysFromTodayIst(dueIso);
+                  const isPendingSubmission = ['assigned', 'rework_requested'].includes(t.status);
+                  const isOverdue = isPendingSubmission && daysDiff !== null && daysDiff < 0;
+                  const canModifyDays =
+                    isStrictConvenor &&
+                    isPendingSubmission &&
+                    !['resolved', 'closed', 'withdrawn'].includes(incident?.status);
+
+                  return (
+                    <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[11px]">
+                      <span className="inline-flex items-center gap-1 text-slate-700 font-semibold bg-white px-2 py-0.5 rounded border border-slate-200">
+                        <Clock size={11} className="text-indigo-600" />
+                        Due: {formatDate(dueIso)}
+                        {t.allowed_days ? ` (${t.allowed_days}d)` : ''}
+                      </span>
+                      {isOverdue && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-600 text-white">
+                          Overdue by {Math.abs(daysDiff)}d
+                        </span>
+                      )}
+                      {isPendingSubmission && daysDiff !== null && daysDiff >= 0 && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                          {daysDiff === 0 ? 'Due Today' : `${daysDiff}d left`}
+                        </span>
+                      )}
+                      {t.reminder_1_sent_at && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-semibold">
+                          Reminder 1 Sent
+                        </span>
+                      )}
+                      {t.reminder_2_sent_at && (
+                        <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-900 border border-red-300 text-[10px] font-semibold">
+                          Reminder 2 Escalated to Mgmt Office
+                        </span>
+                      )}
+                      {canModifyDays && (
+                        <button
+                          type="button"
+                          onClick={() => setModifyDeadlineTarget(t)}
+                          className="px-2 py-0.5 rounded text-[10px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 inline-flex items-center gap-1"
+                        >
+                          <CalendarClock size={11} /> Modify Days Limit
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Status Badge */}
@@ -635,6 +712,23 @@ export default function TrainingProgressCard({
                 placeholder="Specify what was inadequate (e.g. Attendance sheet unsigned, practical duration too short, or participant failed competency check)..."
               />
             </div>
+            <div>
+              <label className="field-label text-xs">New Allowed Days from Today (Optional, 1–365)</label>
+              <input
+                type="number"
+                min="1"
+                max="365"
+                value={reworkNewDays}
+                onChange={e => setReworkNewDays(e.target.value)}
+                className="input text-xs font-semibold"
+                placeholder="Leave blank to keep existing deadline"
+              />
+              {reworkNewDays.trim() && Number.isInteger(parseInt(reworkNewDays, 10)) && parseInt(reworkNewDays, 10) >= 1 && (
+                <p className="text-[11px] text-emerald-700 mt-1 font-medium">
+                  New due date: {formatDate(addDaysToIsoDate(getTodayIstIsoDate(), parseInt(reworkNewDays, 10)))} (resets Reminder 1 &amp; 2)
+                </p>
+              )}
+            </div>
           </div>
         </Modal>
       )}
@@ -774,6 +868,18 @@ export default function TrainingProgressCard({
           </Modal>
         );
       })()}
+
+      <ModifyDeadlineModal
+        open={Boolean(modifyDeadlineTarget)}
+        onClose={() => setModifyDeadlineTarget(null)}
+        title="Modify Training Allowed Days Limit"
+        assigneeLabel={modifyDeadlineTarget?.trainer_name || ''}
+        currentAllowedDays={modifyDeadlineTarget?.allowed_days}
+        currentDueDate={modifyDeadlineTarget?.target_completion_date || modifyDeadlineTarget?.target_date}
+        baseDate={modifyDeadlineTarget?.deadline_base_date || modifyDeadlineTarget?.assigned_at}
+        onSubmit={handleModifyTrainerDeadline}
+        isPending={isModifyingDeadline}
+      />
 
       <ConfirmDialog
         open={closeConfirmOpen}

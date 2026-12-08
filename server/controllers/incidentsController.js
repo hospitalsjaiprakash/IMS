@@ -16,6 +16,8 @@ const {
 } = require('../utils/accessControl');
 const { getRuntimeSystemConfig } = require('../utils/systemConfigCache');
 const { getExpandedDepartmentsForUser } = require('../utils/departmentGroups');
+const { getActiveImcConvenorRecipients, isPrimaryLetterRecipient } = require('../utils/imcRecipients');
+const { autoCancelOpenMeetingsForIncident, notifyCancelledMeetings } = require('./incidentMeetingsController');
 
 // =============================================
 // CREATE INCIDENT
@@ -349,9 +351,12 @@ exports.createIncident = async (req, res) => {
       sendEmail(reporter.email, templates.incidentSubmitted(incident, reporter)).catch(() => {});
     }
 
-    // Notify assigned feedback staff (in-app + email), or IMC if no reviewer is mapped yet
+    // Notify mapped category reviewers (if any) AND always notify IMC Lead / Convenor ONLY (F2.1 A, F2.3 A)
+    // Regular IMC Committee members are NOT notified at intake.
+    const notifiedReviewerIds = new Set();
     if (mappedAssignees.length > 0) {
       for (const reviewer of mappedAssignees) {
+        notifiedReviewerIds.add(String(reviewer.id));
         await createNotification(reviewer.id, incident.id,
           'New Incident Reported',
           `A new incident ${refId.referenceId} (${canonicalCategoryStr}) has been assigned to you for feedback.`,
@@ -361,19 +366,34 @@ exports.createIncident = async (req, res) => {
           sendEmail(reviewer.email, templates.newIncidentHod(incident, reviewer)).catch(() => {});
         }
       }
-    } else if (status === 'with_imc') {
-      const imcUsers = await query(
-        "SELECT id, email, full_name FROM users WHERE (role = 'imc' OR is_imc_member = TRUE OR is_imc_lead = TRUE) AND is_active = TRUE"
+    }
+
+    const { recipients: convenorRecipients, isFallbackToAdmin } = await getActiveImcConvenorRecipients(query);
+    const fallbackPrefix = isFallbackToAdmin ? '[Fallback: No Active IMC Convenor] ' : '';
+    const convenorTitle = mappedAssignees.length > 0
+      ? `${fallbackPrefix}New Incident Logged — ${refId.referenceId}`
+      : `${fallbackPrefix}New Incident Routed to IMC — ${refId.referenceId}`;
+    const convenorMsg = mappedAssignees.length > 0
+      ? `A new incident ${refId.referenceId} (${canonicalCategoryStr}) has been submitted and routed to mapped category reviewer(s) for initial feedback.`
+      : `Incident ${refId.referenceId} (${canonicalCategoryStr}) has no mapped category reviewer and was routed directly to the IMC queue.`;
+
+    for (const conv of convenorRecipients) {
+      await createNotification(
+        conv.id,
+        incident.id,
+        convenorTitle,
+        convenorMsg,
+        'incident_to_imc'
       );
-      for (const m of imcUsers.rows) {
-        await createNotification(m.id, incident.id,
-          'New Incident Routed to IMC',
-          `Incident ${refId.referenceId} (${canonicalCategoryStr}) has no mapped category reviewer and was routed directly to IMC.`,
-          'incident_to_imc'
-        );
-        if (m.email) {
-          sendEmail(m.email, templates.incidentToImc(incident, m)).catch(() => {});
-        }
+      if (conv.email) {
+        sendEmail(
+          conv.email,
+          templates.newIncidentConvenor(incident, conv, {
+            hasMappedReviewers: mappedAssignees.length > 0,
+            categoriesLabel: canonicalCategoryStr,
+            isFallback: isFallbackToAdmin
+          })
+        ).catch(() => {});
       }
     }
 
@@ -1043,7 +1063,8 @@ exports.getIncident = async (req, res) => {
               u.full_name, 
               u.employee_id as emp_id, 
               u.employee_id as employee_code, 
-              u.designation, 
+              u.designation,
+              (u.password_hash IS NOT NULL) as is_registered,
               d.name as department_name 
        FROM incident_responsible_employees r
        JOIN users u ON u.id = r.employee_id
@@ -1054,6 +1075,9 @@ exports.getIncident = async (req, res) => {
 
     // Formal letters are strictly visible in the portal to Admin, IMC, and Management only
     let visibleLetters = [];
+    let myLetterFollowups = [];
+    const myFollowupLetterIds = new Set();
+
     if (isPrivilegedRole(req.user)) {
       const lettersRes = await query(
         `SELECT l.*, 
@@ -1072,18 +1096,141 @@ exports.getIncident = async (req, res) => {
                 l.qr_code_url as qr_code_data,
                 u_recip.employee_id as user_employee_id,
                 u_recip.department as user_department,
+                (u_recip.password_hash IS NOT NULL) as recipient_is_registered,
                 u_draft.full_name as created_by_name,
-                u_app.full_name as approved_by_name
+                u_app.full_name as approved_by_name,
+                u_fsub.full_name as followup_submitted_by_name,
+                u_fver.full_name as followup_verified_by_name,
+                COALESCE(
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'id', a_fu.id,
+                        'original_filename', a_fu.original_filename,
+                        'stored_filename', a_fu.stored_filename,
+                        'file_size', a_fu.file_size,
+                        'mime_type', a_fu.mime_type,
+                        'created_at', a_fu.created_at
+                      ) ORDER BY a_fu.created_at ASC
+                    )
+                    FROM attachments a_fu
+                    WHERE a_fu.letter_id = l.id AND a_fu.stage = 'letter_followup_evidence'
+                  ),
+                  '[]'::json
+                ) as followup_attachments
          FROM incident_letters l
          LEFT JOIN users u_draft ON u_draft.id = l.drafted_by
          LEFT JOIN users u_app ON u_app.id = l.approved_by
-         LEFT JOIN users u_recip ON u_recip.id::text = l.employee_id::text OR u_recip.id::text = l.recipient_emp_no
+         LEFT JOIN users u_fsub ON u_fsub.id = l.followup_submitted_by
+         LEFT JOIN users u_fver ON u_fver.id = l.followup_verified_by
+         LEFT JOIN users u_recip ON u_recip.id::text = l.employee_id::text OR u_recip.id::text = l.recipient_emp_no OR LOWER(u_recip.employee_id) = LOWER(l.recipient_emp_no)
          WHERE l.incident_id = $1
          ORDER BY l.created_at ASC`,
         [incident.id]
       );
       visibleLetters = lettersRes.rows;
     }
+
+    // Privacy-safe personal follow-up action items ONLY for the assigned primary letter recipient (F3.4 A)
+    // Strictly omits reference_number, subject, body_text, PDF paths, CC recipients, and penalty amounts.
+    const myFollowupCandidatesRes = await query(
+      `SELECT l.id, l.employee_id, l.recipient_emp_no,
+              l.followup_allowed_days, l.followup_instructions, l.followup_due_date,
+              l.followup_status, l.followup_response_text, l.followup_submitted_at,
+              l.followup_rework_notes, l.followup_verified_at,
+              COALESCE(
+                (
+                  SELECT json_agg(
+                    json_build_object(
+                      'id', a_fu.id,
+                      'original_filename', a_fu.original_filename,
+                      'stored_filename', a_fu.stored_filename,
+                      'file_size', a_fu.file_size,
+                      'mime_type', a_fu.mime_type,
+                      'created_at', a_fu.created_at
+                    ) ORDER BY a_fu.created_at ASC
+                  )
+                  FROM attachments a_fu
+                  WHERE a_fu.letter_id = l.id AND a_fu.stage = 'letter_followup_evidence'
+                ),
+                '[]'::json
+              ) as followup_attachments
+       FROM incident_letters l
+       WHERE l.incident_id = $1
+         AND l.requires_followup = TRUE
+         AND l.status IN ('approved', 'dispatched')
+         AND l.template_type NOT IN ('trainer_appointment', 'trainer_appointment_letter')
+       ORDER BY l.created_at ASC`,
+      [incident.id]
+    );
+
+    let itemCounter = 0;
+    for (const row of myFollowupCandidatesRes.rows) {
+      if (isPrimaryLetterRecipient(req.user, row)) {
+        itemCounter += 1;
+        myFollowupLetterIds.add(row.id);
+        myLetterFollowups.push({
+          followup_id: row.id,
+          item_number: itemCounter,
+          followup_allowed_days: row.followup_allowed_days,
+          followup_instructions: row.followup_instructions || null,
+          followup_due_date: row.followup_due_date,
+          followup_status: row.followup_status || 'pending',
+          followup_response_text: row.followup_response_text || null,
+          followup_submitted_at: row.followup_submitted_at || null,
+          followup_rework_notes: row.followup_rework_notes || null,
+          followup_verified_at: row.followup_verified_at || null,
+          followup_attachments: row.followup_attachments || []
+        });
+      }
+    }
+
+    // Fetch offline IMC committee meetings ONLY for privileged roles (IMC, Management, System Admin)
+    let visibleMeetings = [];
+    if (isPrivilegedRole(req.user)) {
+      const meetingsRes = await query(
+        `SELECT m.*,
+                u_sched.full_name AS scheduled_by_name,
+                u_comp.full_name AS completed_by_name,
+                u_canc.full_name AS cancelled_by_name,
+                COALESCE(
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'id', a_m.id,
+                        'original_filename', a_m.original_filename,
+                        'stored_filename', a_m.stored_filename,
+                        'file_size', a_m.file_size,
+                        'mime_type', a_m.mime_type,
+                        'created_at', a_m.created_at
+                      ) ORDER BY a_m.created_at ASC
+                    )
+                    FROM attachments a_m
+                    WHERE a_m.meeting_id = m.id
+                  ),
+                  '[]'::json
+                ) AS attachments
+         FROM imc_meetings m
+         LEFT JOIN users u_sched ON u_sched.id = m.scheduled_by
+         LEFT JOIN users u_comp ON u_comp.id = m.completed_by
+         LEFT JOIN users u_canc ON u_canc.id = m.cancelled_by
+         WHERE m.incident_id = $1
+         ORDER BY m.meeting_number ASC, m.created_at ASC`,
+        [incident.id]
+      );
+      visibleMeetings = meetingsRes.rows;
+    }
+
+    // Filter attachments so non-privileged users never receive meeting minutes or other staff's letter follow-up files
+    const visibleAttachments = isPrivilegedRole(req.user)
+      ? attachments.rows
+      : attachments.rows.filter((a) => {
+          if (a.stage === 'imc_meeting_minutes') return false;
+          if (a.stage === 'letter_followup_evidence') {
+            return a.uploader_id === req.user.id || (a.letter_id && myFollowupLetterIds.has(a.letter_id));
+          }
+          return true;
+        });
 
     // Get training assignments and reports
     const trainersRes = await query(
@@ -1220,9 +1367,11 @@ exports.getIncident = async (req, res) => {
         has_imc_feedback: hasImcFeedback
       },
       feedbacks: feedbacks.rows,
-      attachments: attachments.rows,
+      attachments: visibleAttachments,
       finalReport: finalReport.rows[0] || null,
       letters: visibleLetters,
+      myLetterFollowups,
+      meetings: visibleMeetings,
       trainers: visibleTrainers,
       timelineEvents: visibleTimelineEvents,
       events: visibleEvents
@@ -1273,6 +1422,19 @@ exports.withdrawIncident = async (req, res) => {
       summary: reason ? `Reason: "${reason}"` : 'Reporter withdrew the incident before committee review.',
       payload: { reason }
     });
+
+    const autoCancelledMeetings = await autoCancelOpenMeetingsForIncident(
+      query,
+      id,
+      req.user,
+      'Incident was withdrawn by reporter'
+    );
+    await notifyCancelledMeetings(
+      incident,
+      autoCancelledMeetings,
+      'Incident was withdrawn by reporter',
+      req.user.full_name || 'System'
+    );
 
     await auditLog(req.user.id, 'INCIDENT_WITHDRAWN', id, { reason }, req.ip);
 

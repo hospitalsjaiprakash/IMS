@@ -221,6 +221,10 @@ export const lettersApi = {
   submitToManagement: (incidentId) => api.post(`/incidents/${incidentId}/letters/submit-to-management`),
   managementDecision: (incidentId, data) => api.post(`/incidents/${incidentId}/letters/management-decision`, data),
   downloadPdf: (incidentId, letterId) => api.get(`/incidents/${incidentId}/letters/${letterId}/pdf`, { responseType: 'blob' }),
+  submitFollowupEvidence: (incidentId, letterId, formData) => api.post(`/incidents/${incidentId}/letters/${letterId}/followup/submit`, formData),
+  imcVerifyFollowup: (incidentId, letterId, data) => api.post(`/incidents/${incidentId}/letters/${letterId}/followup/verify`, data),
+  modifyFollowupDeadline: (incidentId, letterId, data) => api.put(`/incidents/${incidentId}/letters/${letterId}/followup/deadline`, data),
+  managementCloseFollowups: (incidentId, data) => api.post(`/incidents/${incidentId}/letters/followup/management-close`, data),
 };
 
 // ── Trainers ──────────────────────────────────────
@@ -230,7 +234,18 @@ export const trainersApi = {
   assignTrainer: (incidentId, data) => api.post(`/incidents/${incidentId}/trainers/assign`, data),
   submitReport: (incidentId, formData) => api.post(`/incidents/${incidentId}/trainers/submit-report`, formData),
   imcVerify: (incidentId, data) => api.post(`/incidents/${incidentId}/trainers/imc-verify`, data),
+  modifyDeadline: (incidentId, assignmentId, data) => api.put(`/incidents/${incidentId}/trainers/${assignmentId}/deadline`, data),
   managementClose: (incidentId, data) => api.post(`/incidents/${incidentId}/trainers/management-close`, data),
+};
+
+// ── Offline IMC Committee Meetings ────────────────
+export const meetingsApi = {
+  getUpcoming: () => api.get('/incidents/meetings/upcoming'),
+  list: (incidentId) => api.get(`/incidents/${incidentId}/meetings`),
+  schedule: (incidentId, data) => api.post(`/incidents/${incidentId}/meetings`, data),
+  reschedule: (incidentId, meetingId, data) => api.put(`/incidents/${incidentId}/meetings/${meetingId}/reschedule`, data),
+  complete: (incidentId, meetingId, formData) => api.post(`/incidents/${incidentId}/meetings/${meetingId}/complete`, formData),
+  cancel: (incidentId, meetingId, data) => api.post(`/incidents/${incidentId}/meetings/${meetingId}/cancel`, data),
 };
 
 // ── Employee Search & Directory ───────────────────
