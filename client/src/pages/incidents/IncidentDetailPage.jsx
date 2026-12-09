@@ -18,7 +18,6 @@ import LettersCard from '../../components/incident-detail/LettersCard';
 import TrainerAssignmentModal from '../../components/incident-detail/TrainerAssignmentModal';
 import TrainerReportModal from '../../components/incident-detail/TrainerReportModal';
 import TrainingProgressCard from '../../components/incident-detail/TrainingProgressCard';
-import ImcMeetingsCard from '../../components/incident-detail/ImcMeetingsCard';
 import LetterFollowupActionCard from '../../components/incident-detail/LetterFollowupActionCard';
 import RedirectionReviewCard from '../../components/incident-detail/RedirectionReviewCard';
 import ImcAssessmentForm from '../../components/incident-detail/ImcAssessmentForm';
@@ -746,15 +745,6 @@ export default function IncidentDetailPage() {
                 setImcResponsibleEmployees={setImcResponsibleEmployees}
                 onResponsibleEmployeesChange={handleImcResponsibleEmployeesChange}
                 imcFeedbackMutation={imcFeedbackMutation}
-              />
-
-              {/* Offline IMC Committee Meetings (Privileged Roles Only — F1.6 A) */}
-              <ImcMeetingsCard
-                incident={incident}
-                meetings={data?.meetings || []}
-                user={user}
-                onRefetch={refetch}
-                onViewAttachment={(att) => setPreviewFile(att)}
               />
 
               {/* Privacy-Safe Employee Follow-Up Action Card (Primary Letter Recipient Only — F3.4 A) */}

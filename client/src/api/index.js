@@ -238,14 +238,16 @@ export const trainersApi = {
   managementClose: (incidentId, data) => api.post(`/incidents/${incidentId}/trainers/management-close`, data),
 };
 
-// ── Offline IMC Committee Meetings ────────────────
+// ── General Offline IMC Committee Meetings ────────
 export const meetingsApi = {
-  getUpcoming: () => api.get('/incidents/meetings/upcoming'),
-  list: (incidentId) => api.get(`/incidents/${incidentId}/meetings`),
-  schedule: (incidentId, data) => api.post(`/incidents/${incidentId}/meetings`, data),
-  reschedule: (incidentId, meetingId, data) => api.put(`/incidents/${incidentId}/meetings/${meetingId}/reschedule`, data),
-  complete: (incidentId, meetingId, formData) => api.post(`/incidents/${incidentId}/meetings/${meetingId}/complete`, formData),
-  cancel: (incidentId, meetingId, data) => api.post(`/incidents/${incidentId}/meetings/${meetingId}/cancel`, data),
+  list: (params = {}) => api.get('/imc-meetings', { params }),
+  getUpcoming: () => api.get('/imc-meetings/upcoming'),
+  schedule: (data) => api.post('/imc-meetings', data),
+  update: (meetingId, data) => api.put(`/imc-meetings/${meetingId}`, data),
+  complete: (meetingId, formData) => api.post(`/imc-meetings/${meetingId}/complete`, formData),
+  updateMinutes: (meetingId, formData) => api.put(`/imc-meetings/${meetingId}/minutes`, formData),
+  deleteMinutesFile: (meetingId, attachmentId) => api.delete(`/imc-meetings/${meetingId}/minutes/${attachmentId}`),
+  cancel: (meetingId, data) => api.post(`/imc-meetings/${meetingId}/cancel`, data),
 };
 
 // ── Employee Search & Directory ───────────────────

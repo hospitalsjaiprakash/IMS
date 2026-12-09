@@ -18,7 +18,6 @@ const {
   getActiveImcConvenorRecipients,
   recalculatePostDispatchIncidentStatus
 } = require('../utils/imcRecipients');
-const { autoCancelOpenMeetingsForIncident, notifyCancelledMeetings } = require('./incidentMeetingsController');
 
 // =============================================
 // GET PERSONAL TRAINER ASSIGNMENTS
@@ -1033,23 +1032,7 @@ exports.managementCloseTraining = async (req, res) => {
       }
     });
 
-    const autoCancelledMeetings = await autoCancelOpenMeetingsForIncident(
-      client,
-      id,
-      req.user,
-      'Incident officially closed by Executive Management'
-    );
-
     await client.query('COMMIT');
-
-    if (autoCancelledMeetings.length > 0) {
-      await notifyCancelledMeetings(
-        incident,
-        autoCancelledMeetings,
-        'Incident officially closed by Executive Management',
-        req.user.full_name || 'Executive Management'
-      ).catch(() => {});
-    }
 
     // Send notifications to reporter and IMC Convenor ONLY (F2.2 A, F2.3 A)
     await createNotification(

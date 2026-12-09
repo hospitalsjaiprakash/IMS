@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  LayoutDashboard, FileText, Bell, Settings, LogOut,
+  LayoutDashboard, FileText, Bell, Settings, LogOut, Calendar,
   Users, BarChart3, ChevronRight, Menu, X, Shield, Paperclip, Megaphone
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
@@ -27,6 +27,7 @@ const getNavItems = (user) => {
   }
   if (role === 'imc') {
     base.push(
+      { to: '/imc/meetings', icon: Calendar, label: 'IMC Meetings' },
       { to: '/imc/dashboard?tab=analytics', icon: BarChart3, label: 'Category Analytics', matchSearch: '?tab=analytics' },
       { to: '/imc/dashboard?tab=members', icon: Users, label: 'IMC Members', matchSearch: '?tab=members' },
       { to: '/employees', icon: Users, label: 'Employee Directory' }
@@ -34,6 +35,7 @@ const getNavItems = (user) => {
   }
   if (role === 'head_management') {
     base.push(
+      { to: '/imc/meetings', icon: Calendar, label: 'IMC Meetings' },
       { to: '/management/dashboard?tab=analytics', icon: BarChart3, label: 'Category Analytics', matchSearch: '?tab=analytics' },
       { to: '/admin/analytics', icon: BarChart3, label: 'System Analytics' },
       { to: '/employees', icon: Users, label: 'Employee Directory' }
@@ -41,6 +43,7 @@ const getNavItems = (user) => {
   }
   if (role === 'system_admin') {
     base.push(
+      { to: '/imc/meetings', icon: Calendar, label: 'IMC Meetings' },
       { to: '/admin/users', icon: Users, label: 'Users & Mappings' },
       { to: '/employees', icon: Users, label: 'Employee Directory' },
       { to: '/admin/communications', icon: Megaphone, label: 'Communications' },
@@ -351,6 +354,8 @@ export default function AppLayout() {
                           markRead(n.id);
                           if (n.incident_id) {
                             navigate(`/incidents/${n.incident_id}`);
+                          } else if (n.type === 'imc_meeting') {
+                            navigate('/imc/meetings');
                           } else if (n.attachment_url) {
                             if (n.attachment_url.startsWith('http')) {
                               setViewerFile({ url: n.attachment_url, name: n.attachment_name });

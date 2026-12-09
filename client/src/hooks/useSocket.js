@@ -65,6 +65,11 @@ export function useSocket() {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
     });
 
+    socket.on('imc_meetings_updated', () => {
+      queryClient.invalidateQueries({ queryKey: ['imc-meetings'] });
+      queryClient.invalidateQueries({ queryKey: ['upcoming-imc-meetings'] });
+    });
+
     return () => {
       socket.disconnect();
       if (socketRef.current === socket) {

@@ -4,7 +4,7 @@ const { sendEmail, templates } = require('../utils/emailService');
 const { getRuntimeSystemConfig } = require('../utils/systemConfigCache');
 const { createNotification } = require('../utils/notifications');
 const { recordEvent } = require('../utils/incidentEvents');
-const { getIncidentUrl } = require('../utils/qrCodeService');
+const { getIncidentUrl, getImcMeetingsUrl } = require('../utils/qrCodeService');
 const {
   getIstDateString,
   toIsoDateOnly,
@@ -398,19 +398,18 @@ async function processImcMeetingReminders() {
     const tomorrowIst = addDaysToIsoDate(todayIst, 1);
 
     const meetingsRes = await query(
-      `SELECT m.*, i.reference_id
+      `SELECT m.*
        FROM imc_meetings m
-       JOIN incidents i ON i.id = m.incident_id
        WHERE m.status IN ('scheduled', 'rescheduled')
          AND m.meeting_date = $1::date
-         AND m.reminder_1d_sent_at IS NULL
-         AND i.status NOT IN ('resolved', 'closed', 'withdrawn', 'locked')`,
+         AND m.reminder_1d_sent_at IS NULL`,
       [tomorrowIst]
     );
 
     if (meetingsRes.rows.length === 0) return { remindedCount: 0 };
 
     const imcMembers = await getActiveImcCommitteeRecipients(query);
+    const portalUrl = getImcMeetingsUrl();
     let remindedCount = 0;
 
     for (const mtg of meetingsRes.rows) {
@@ -428,14 +427,13 @@ async function processImcMeetingReminders() {
       const startTimeDisplay = formatTimeDisplay(mtg.start_time);
       const endTimeDisplay = mtg.end_time ? formatTimeDisplay(mtg.end_time) : '';
       const timeRange = endTimeDisplay ? `${startTimeDisplay} – ${endTimeDisplay}` : startTimeDisplay;
-      const portalUrl = getIncidentUrl(mtg.incident_id);
 
       for (const member of imcMembers) {
         await createNotification(
           member.id,
-          mtg.incident_id,
-          `Reminder: IMC Meeting #${mtg.meeting_number} Tomorrow — ${mtg.reference_id}`,
-          `Offline IMC Committee Meeting #${mtg.meeting_number} for incident ${mtg.reference_id} is tomorrow (${dateDisplay}, ${timeRange} IST) at ${mtg.venue}. Agenda: ${mtg.agenda}`,
+          null,
+          `Reminder: IMC Meeting Tomorrow (${mtg.meeting_ref}) — ${mtg.title}`,
+          `Offline IMC Committee Meeting ${mtg.meeting_ref} ("${mtg.title}") is tomorrow (${dateDisplay}, ${timeRange} IST) at ${mtg.venue}. Agenda: ${mtg.agenda}`,
           'imc_meeting'
         ).catch(() => {});
 
@@ -443,10 +441,10 @@ async function processImcMeetingReminders() {
           sendEmail(
             member.email,
             templates.imcMeetingReminder(
-              { id: mtg.incident_id, reference_id: mtg.reference_id },
               member,
               {
-                meetingNumber: mtg.meeting_number,
+                meetingRef: mtg.meeting_ref,
+                title: mtg.title,
                 dateDisplay,
                 startTimeDisplay,
                 endTimeDisplay,
@@ -458,22 +456,6 @@ async function processImcMeetingReminders() {
           ).catch(() => {});
         }
       }
-
-      await recordEvent(query, {
-        incidentId: mtg.incident_id,
-        eventType: 'IMC_MEETING_REMINDER_SENT',
-        actor: { full_name: 'System', role: 'system' },
-        roundNo: mtg.meeting_number,
-        title: `1-Day Meeting Reminder Sent (Meeting #${mtg.meeting_number})`,
-        summary: `Automated 08:00 AM reminder sent to ${imcMembers.length} active IMC Committee member(s) for tomorrow's meeting (${dateDisplay} at ${mtg.venue}).`,
-        payload: {
-          meetingId: mtg.id,
-          meetingNumber: mtg.meeting_number,
-          meetingDate: toIsoDateOnly(mtg.meeting_date),
-          notifiedCount: imcMembers.length
-        },
-        isSystemEvent: true
-      }).catch(() => {});
 
       remindedCount += 1;
     }

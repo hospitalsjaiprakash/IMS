@@ -5,7 +5,6 @@ const { sendEmail, templates } = require('../utils/emailService');
 const { recordEvent, getNextRoundNo } = require('../utils/incidentEvents');
 const { isPrivilegedRole, getUserAssignedCategoriesForIncident } = require('../utils/accessControl');
 const { getActiveImcConvenorRecipients } = require('../utils/imcRecipients');
-const { autoCancelOpenMeetingsForIncident, notifyCancelledMeetings } = require('./incidentMeetingsController');
 const bcrypt = require('bcryptjs');
 
 function formatProposedOutcome(outcome) {
@@ -991,7 +990,6 @@ exports.submitManagementAction = async (req, res) => {
 
     let nextStatus = 'closed';
     let returnMessage = 'Management agreed with IMC. Incident has been officially CLOSED.';
-    let autoCancelledMeetings = [];
 
     if (isPostActionClosure && decision === 'AGREE') {
       // POST-TRAINING / POST-FOLLOW-UP SIGN-OFF BY MANAGEMENT -> CLOSE
@@ -1023,13 +1021,6 @@ exports.submitManagementAction = async (req, res) => {
          SET training_completed = TRUE, training_verified_by = $1, training_verified_at = NOW() 
          WHERE incident_id = $2`,
         [req.user.id, id]
-      );
-
-      autoCancelledMeetings = await autoCancelOpenMeetingsForIncident(
-        client,
-        id,
-        req.user,
-        'Incident officially closed by Executive Management'
       );
 
       // Notify reporter & IMC Convenor ONLY
@@ -1119,13 +1110,6 @@ exports.submitManagementAction = async (req, res) => {
         [decision, notes, id]
       );
 
-      autoCancelledMeetings = await autoCancelOpenMeetingsForIncident(
-        client,
-        id,
-        req.user,
-        'Incident officially closed by Executive Management'
-      );
-
       // Notify reporter & IMC Convenor ONLY
       await createNotification(
         incident.reporter_id,
@@ -1193,14 +1177,6 @@ exports.submitManagementAction = async (req, res) => {
     }
 
     await client.query('COMMIT');
-    if (autoCancelledMeetings.length > 0) {
-      await notifyCancelledMeetings(
-        incident,
-        autoCancelledMeetings,
-        'Incident officially closed by Executive Management',
-        req.user.full_name || 'Executive Management'
-      ).catch(() => {});
-    }
     await auditLog(req.user.id, 'MANAGEMENT_DECISION', id, { decision, nextStatus }, req.ip);
 
     if (req.io) {
@@ -1357,21 +1333,6 @@ exports.closeIncident = async (req, res) => {
 
     const inc = await query(`SELECT id, reporter_id, reference_id FROM incidents WHERE id = $1`, [id]);
     const incident = inc.rows[0];
-
-    const autoCancelled = await autoCancelOpenMeetingsForIncident(
-      query,
-      id,
-      req.user,
-      'Incident officially closed'
-    );
-    if (autoCancelled.length > 0 && incident) {
-      await notifyCancelledMeetings(
-        incident,
-        autoCancelled,
-        'Incident officially closed',
-        req.user.full_name || 'IMC Convenor'
-      ).catch(() => {});
-    }
 
     await createNotification(incident.reporter_id, id, 'Incident Closed', `Incident ${incident.reference_id} has been officially closed.`, 'incident_closed');
     

@@ -17,7 +17,6 @@ const {
 const { getRuntimeSystemConfig } = require('../utils/systemConfigCache');
 const { getExpandedDepartmentsForUser } = require('../utils/departmentGroups');
 const { getActiveImcConvenorRecipients, isPrimaryLetterRecipient } = require('../utils/imcRecipients');
-const { autoCancelOpenMeetingsForIncident, notifyCancelledMeetings } = require('./incidentMeetingsController');
 
 // =============================================
 // CREATE INCIDENT
@@ -1185,42 +1184,6 @@ exports.getIncident = async (req, res) => {
       }
     }
 
-    // Fetch offline IMC committee meetings ONLY for privileged roles (IMC, Management, System Admin)
-    let visibleMeetings = [];
-    if (isPrivilegedRole(req.user)) {
-      const meetingsRes = await query(
-        `SELECT m.*,
-                u_sched.full_name AS scheduled_by_name,
-                u_comp.full_name AS completed_by_name,
-                u_canc.full_name AS cancelled_by_name,
-                COALESCE(
-                  (
-                    SELECT json_agg(
-                      json_build_object(
-                        'id', a_m.id,
-                        'original_filename', a_m.original_filename,
-                        'stored_filename', a_m.stored_filename,
-                        'file_size', a_m.file_size,
-                        'mime_type', a_m.mime_type,
-                        'created_at', a_m.created_at
-                      ) ORDER BY a_m.created_at ASC
-                    )
-                    FROM attachments a_m
-                    WHERE a_m.meeting_id = m.id
-                  ),
-                  '[]'::json
-                ) AS attachments
-         FROM imc_meetings m
-         LEFT JOIN users u_sched ON u_sched.id = m.scheduled_by
-         LEFT JOIN users u_comp ON u_comp.id = m.completed_by
-         LEFT JOIN users u_canc ON u_canc.id = m.cancelled_by
-         WHERE m.incident_id = $1
-         ORDER BY m.meeting_number ASC, m.created_at ASC`,
-        [incident.id]
-      );
-      visibleMeetings = meetingsRes.rows;
-    }
-
     // Filter attachments so non-privileged users never receive meeting minutes or other staff's letter follow-up files
     const visibleAttachments = isPrivilegedRole(req.user)
       ? attachments.rows
@@ -1371,7 +1334,6 @@ exports.getIncident = async (req, res) => {
       finalReport: finalReport.rows[0] || null,
       letters: visibleLetters,
       myLetterFollowups,
-      meetings: visibleMeetings,
       trainers: visibleTrainers,
       timelineEvents: visibleTimelineEvents,
       events: visibleEvents
@@ -1422,19 +1384,6 @@ exports.withdrawIncident = async (req, res) => {
       summary: reason ? `Reason: "${reason}"` : 'Reporter withdrew the incident before committee review.',
       payload: { reason }
     });
-
-    const autoCancelledMeetings = await autoCancelOpenMeetingsForIncident(
-      query,
-      id,
-      req.user,
-      'Incident was withdrawn by reporter'
-    );
-    await notifyCancelledMeetings(
-      incident,
-      autoCancelledMeetings,
-      'Incident was withdrawn by reporter',
-      req.user.full_name || 'System'
-    );
 
     await auditLog(req.user.id, 'INCIDENT_WITHDRAWN', id, { reason }, req.ip);
 

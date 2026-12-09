@@ -28,6 +28,20 @@ async function buildS3Key(req, file, stage) {
   const safeFilename = `${uniqueSuffix}-${cleanedName}`;
   const folder = stageFolderMap[stage] || stage || 'misc';
 
+  // Standalone IMC meeting minutes: organize under IMC-MTG-YYYY-NNN/meetings/<filename>
+  const meetingId = req.params && req.params.meetingId;
+  if (stage === 'imc_meeting_minutes' && meetingId) {
+    try {
+      const mRes = await query('SELECT meeting_ref FROM imc_meetings WHERE id = $1', [meetingId]);
+      if (mRes.rows.length > 0 && mRes.rows[0].meeting_ref) {
+        const refSlug = mRes.rows[0].meeting_ref.replace(/\//g, '-');
+        return `${refSlug}/${folder}/${safeFilename}`;
+      }
+    } catch (e) {
+      console.error('[R2 Key] Failed to fetch meeting_ref:', e.message);
+    }
+  }
+
   // Try to get incident reference_id from route param
   const incidentId = req.params && req.params.id;
   if (incidentId) {
