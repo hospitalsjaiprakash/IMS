@@ -54,8 +54,12 @@ const verifyJwtAndLoadActiveUser = async (token) => {
   const result = await query(
     `SELECT u.id, u.employee_id, u.full_name, u.email, u.role, u.department, u.designation,
             u.is_active, u.is_imc_lead, u.is_imc_member, u.is_management_member, u.is_system_admin,
+            u.is_suo_moto_member, u.is_suo_moto_lead, u.is_suo_moto_chairperson,
+            u.suo_moto_eligibility_override,
+            u.is_grievance_officer, u.is_egmc_member, u.is_egmc_lead, u.is_egmc_chairperson,
+            u.is_icc_member, u.is_icc_lead, u.is_icc_chairperson,
             u.token_version,
-            me.status AS hrms_status, me.portal_access_disable_date
+            me.status AS hrms_status, me.portal_access_disable_date, me.designation AS hrms_designation
      FROM users u
      LEFT JOIN master_employees me ON me.employee_id = u.employee_id
      WHERE u.id = $1`,
@@ -108,13 +112,33 @@ const verifyJwtAndLoadActiveUser = async (token) => {
     is_imc_lead: Boolean(userRow.is_imc_lead),
     is_imc_member: Boolean(userRow.is_imc_member),
     is_management_member: Boolean(userRow.is_management_member),
-    is_system_admin: Boolean(userRow.is_system_admin)
+    is_system_admin: Boolean(userRow.is_system_admin),
+    is_suo_moto_member: Boolean(userRow.is_suo_moto_member),
+    is_suo_moto_lead: Boolean(userRow.is_suo_moto_lead),
+    is_suo_moto_chairperson: Boolean(userRow.is_suo_moto_chairperson),
+    is_grievance_officer: Boolean(userRow.is_grievance_officer),
+    is_egmc_member: Boolean(userRow.is_egmc_member),
+    is_egmc_lead: Boolean(userRow.is_egmc_lead),
+    is_egmc_chairperson: Boolean(userRow.is_egmc_chairperson),
+    is_icc_member: Boolean(userRow.is_icc_member),
+    is_icc_lead: Boolean(userRow.is_icc_lead),
+    is_icc_chairperson: Boolean(userRow.is_icc_chairperson)
   };
   userRow.role = activeRole;
   userRow.is_imc_lead = activeRole === 'imc' && Boolean(userRow.is_imc_lead);
   userRow.is_imc_member = activeRole === 'imc';
   userRow.is_management_member = activeRole === 'head_management';
   userRow.is_system_admin = activeRole === 'system_admin';
+  userRow.is_suo_moto_member = activeRole === 'suo_moto_committee';
+  userRow.is_suo_moto_lead = activeRole === 'suo_moto_committee' && Boolean(userRow.is_suo_moto_lead);
+  userRow.is_suo_moto_chairperson = activeRole === 'suo_moto_committee' && Boolean(userRow.is_suo_moto_chairperson);
+  userRow.is_grievance_officer = activeRole === 'grievance_officer';
+  userRow.is_egmc_member = activeRole === 'egmc_committee' || activeRole === 'grievance_officer';
+  userRow.is_egmc_lead = (activeRole === 'egmc_committee' || activeRole === 'grievance_officer') && Boolean(userRow.is_egmc_lead || userRow.is_grievance_officer);
+  userRow.is_egmc_chairperson = activeRole === 'egmc_committee' && Boolean(userRow.is_egmc_chairperson);
+  userRow.is_icc_member = activeRole === 'icc_committee';
+  userRow.is_icc_lead = activeRole === 'icc_committee' && Boolean(userRow.is_icc_lead);
+  userRow.is_icc_chairperson = activeRole === 'icc_committee' && Boolean(userRow.is_icc_chairperson);
 
   return userRow;
 };
@@ -167,12 +191,15 @@ const authorize = (...roles) => {
   };
 };
 
-const auditLog = async (userId, action, incidentId, details, ipAddress) => {
+const auditLog = async (userId, action, incidentId, details, ipAddress, opts = {}) => {
   try {
+    const validModules = new Set(['ims', 'suo_moto', 'grievance', 'platform']);
+    const mod = validModules.has(opts?.module) ? opts.module : 'ims';
+    const entityId = opts?.entityId || incidentId || null;
     await query(
-      `INSERT INTO audit_logs (user_id, incident_id, action, details, ip_address)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [userId, incidentId || null, action, JSON.stringify(details || {}), ipAddress]
+      `INSERT INTO audit_logs (user_id, incident_id, action, details, ip_address, module, entity_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [userId, incidentId || null, action, JSON.stringify(details || {}), ipAddress, mod, entityId]
     );
   } catch (err) {
     console.error('Audit log error:', err.message);

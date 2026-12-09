@@ -194,6 +194,15 @@ export const adminApi = {
   toggleUserStatus: (id) => api.post(`/admin/users/${id}/toggle-status`),
   getCommunicationLogs: (params) => api.get('/admin/communication-logs', { params }),
   broadcastNotification: (data) => api.post('/admin/broadcast-notification', data),
+  getSuoMotoDesignations: () => api.get('/admin/suo-moto-designations'),
+  updateSuoMotoDesignations: (updates) => api.put('/admin/suo-moto-designations', { updates }),
+  setUserSuoMotoOverride: (id, data) => api.put(`/admin/users/${encodeURIComponent(id)}/suo-moto-eligibility`, data),
+};
+
+// ── Unified Governance Platform Hub & Access Gate ─
+export const platformApi = {
+  getHubSummary: () => api.get('/platform/hub-summary'),
+  checkSuoMotoAccess: () => api.get('/platform/suo-moto-access'),
 };
 
 // ── Attachment Download (presigned) & Preview ───────

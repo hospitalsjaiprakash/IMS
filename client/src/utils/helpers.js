@@ -470,3 +470,36 @@ export function clearPostLoginRedirect() {
   }
 }
 
+export const MODULE_BADGE_CONFIG = {
+  ims: {
+    key: 'ims',
+    label: 'IMS',
+    fullLabel: 'Incident Management (IMS)',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
+  },
+  suo_moto: {
+    key: 'suo_moto',
+    label: 'Suo Moto',
+    fullLabel: 'Suo Moto',
+    badgeClass: 'bg-amber-50 text-amber-800 border border-amber-200',
+  },
+  grievance: {
+    key: 'grievance',
+    label: 'Grievance',
+    fullLabel: 'Grievance',
+    badgeClass: 'bg-indigo-50 text-indigo-700 border border-indigo-200',
+  },
+  platform: {
+    key: 'platform',
+    label: 'System',
+    fullLabel: 'Platform / System',
+    badgeClass: 'bg-slate-100 text-slate-700 border border-slate-200',
+  },
+};
+
+export function getModuleMeta(mod) {
+  const normalized = String(mod || 'ims').toLowerCase();
+  return MODULE_BADGE_CONFIG[normalized] || MODULE_BADGE_CONFIG.ims;
+}
+
+

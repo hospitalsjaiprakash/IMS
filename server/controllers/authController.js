@@ -8,6 +8,7 @@ const { extractCalendarDate, getTodayDateString } = require('../services/officeP
 const { sendOtp, verifyOtp } = require('../utils/otpService');
 const { getRuntimeSystemConfig } = require('../utils/systemConfigCache');
 const { getReviewerScope } = require('../utils/accessControl');
+const { resolveSuoMotoAccessForUser } = require('../utils/suoMotoEligibility');
 
 // Constant-time dummy bcrypt cost-12 hash used when login receives unknown/unregistered accounts
 const DUMMY_BCRYPT_HASH = bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 12);
@@ -588,9 +589,10 @@ exports.login = async (req, res) => {
       }
     }
 
-    const [{ isReviewer, assignedCategories }, runtimeConfig] = await Promise.all([
+    const [{ isReviewer, assignedCategories }, runtimeConfig, suoMotoAccess] = await Promise.all([
       getReviewerScope(user.id),
-      getRuntimeSystemConfig()
+      getRuntimeSystemConfig(),
+      resolveSuoMotoAccessForUser(user, query)
     ]);
 
     res.json({
@@ -611,6 +613,17 @@ exports.login = async (req, res) => {
         isImcMember: user.is_imc_member,
         isManagementMember: user.is_management_member,
         isSystemAdmin: user.is_system_admin,
+        isSuoMotoMember: Boolean(user.is_suo_moto_member),
+        isSuoMotoLead: Boolean(user.is_suo_moto_lead),
+        isSuoMotoChairperson: Boolean(user.is_suo_moto_chairperson),
+        isGrievanceOfficer: Boolean(user.is_grievance_officer),
+        isEgmcMember: Boolean(user.is_egmc_member),
+        isEgmcLead: Boolean(user.is_egmc_lead),
+        isEgmcChairperson: Boolean(user.is_egmc_chairperson),
+        isIccMember: Boolean(user.is_icc_member),
+        isIccLead: Boolean(user.is_icc_lead),
+        isIccChairperson: Boolean(user.is_icc_chairperson),
+        suoMotoAccess,
         maintenanceMode: Boolean(runtimeConfig.maintenance_mode)
       }
     });
@@ -642,7 +655,10 @@ exports.getMe = async (req, res) => {
   try {
     const result = await query(
       `SELECT id, employee_id, full_name, email, phone, department, designation, role,
-              is_imc_lead, is_imc_member, is_management_member, is_system_admin
+              is_imc_lead, is_imc_member, is_management_member, is_system_admin,
+              is_suo_moto_member, is_suo_moto_lead, is_suo_moto_chairperson, suo_moto_eligibility_override,
+              is_grievance_officer, is_egmc_member, is_egmc_lead, is_egmc_chairperson,
+              is_icc_member, is_icc_lead, is_icc_chairperson
        FROM users WHERE id = $1`,
       [req.user.id]
     );
@@ -667,9 +683,10 @@ exports.getMe = async (req, res) => {
         await query('UPDATE users SET phone = $1 WHERE id = $2', [user.phone, user.id]).catch(() => {});
       }
     }
-    const [{ isReviewer, assignedCategories }, runtimeConfig] = await Promise.all([
+    const [{ isReviewer, assignedCategories }, runtimeConfig, suoMotoAccess] = await Promise.all([
       getReviewerScope(user.id),
-      getRuntimeSystemConfig()
+      getRuntimeSystemConfig(),
+      resolveSuoMotoAccessForUser(user, query)
     ]);
 
     res.json({
@@ -688,6 +705,17 @@ exports.getMe = async (req, res) => {
       isImcMember: user.is_imc_member,
       isManagementMember: user.is_management_member,
       isSystemAdmin: user.is_system_admin,
+      isSuoMotoMember: Boolean(user.is_suo_moto_member),
+      isSuoMotoLead: Boolean(user.is_suo_moto_lead),
+      isSuoMotoChairperson: Boolean(user.is_suo_moto_chairperson),
+      isGrievanceOfficer: Boolean(user.is_grievance_officer),
+      isEgmcMember: Boolean(user.is_egmc_member),
+      isEgmcLead: Boolean(user.is_egmc_lead),
+      isEgmcChairperson: Boolean(user.is_egmc_chairperson),
+      isIccMember: Boolean(user.is_icc_member),
+      isIccLead: Boolean(user.is_icc_lead),
+      isIccChairperson: Boolean(user.is_icc_chairperson),
+      suoMotoAccess,
       maintenanceMode: Boolean(runtimeConfig.maintenance_mode)
     });
   } catch (error) {
@@ -936,9 +964,10 @@ exports.switchRole = async (req, res) => {
 
     await auditLog(user.id, 'ROLE_SWITCH', null, { targetRole: finalTargetRole }, req.ip);
 
-    const [{ isReviewer, assignedCategories }, runtimeConfig] = await Promise.all([
+    const [{ isReviewer, assignedCategories }, runtimeConfig, suoMotoAccess] = await Promise.all([
       getReviewerScope(user.id),
-      getRuntimeSystemConfig()
+      getRuntimeSystemConfig(),
+      resolveSuoMotoAccessForUser(user, query)
     ]);
 
     res.json({
@@ -960,6 +989,17 @@ exports.switchRole = async (req, res) => {
         isImcMember: user.is_imc_member,
         isManagementMember: user.is_management_member,
         isSystemAdmin: user.is_system_admin,
+        isSuoMotoMember: Boolean(user.is_suo_moto_member),
+        isSuoMotoLead: Boolean(user.is_suo_moto_lead),
+        isSuoMotoChairperson: Boolean(user.is_suo_moto_chairperson),
+        isGrievanceOfficer: Boolean(user.is_grievance_officer),
+        isEgmcMember: Boolean(user.is_egmc_member),
+        isEgmcLead: Boolean(user.is_egmc_lead),
+        isEgmcChairperson: Boolean(user.is_egmc_chairperson),
+        isIccMember: Boolean(user.is_icc_member),
+        isIccLead: Boolean(user.is_icc_lead),
+        isIccChairperson: Boolean(user.is_icc_chairperson),
+        suoMotoAccess,
         maintenanceMode: Boolean(runtimeConfig.maintenance_mode)
       }
     });
@@ -1197,7 +1237,12 @@ exports.leaveRole = async (req, res) => {
 
     const updatedRes = await query(
       `SELECT id, employee_id, full_name, email, phone, department, designation, role,
-              is_imc_lead, is_imc_member, is_management_member, is_system_admin, token_version
+              is_imc_lead, is_imc_member, is_management_member, is_system_admin,
+              is_suo_moto_member, is_suo_moto_lead, is_suo_moto_chairperson,
+              suo_moto_eligibility_override,
+              is_grievance_officer, is_egmc_member, is_egmc_lead, is_egmc_chairperson,
+              is_icc_member, is_icc_lead, is_icc_chairperson,
+              token_version
        FROM users WHERE id = $1`,
       [userId]
     );
@@ -1206,7 +1251,10 @@ exports.leaveRole = async (req, res) => {
     // Generate new token bound to bumped token_version (immediately invalidates old elevated tokens)
     const token = signAuthToken(updatedUser, updatedUser.role);
 
-    const { isReviewer, assignedCategories } = await getReviewerScope(updatedUser.id);
+    const [{ isReviewer, assignedCategories }, suoMotoAccess] = await Promise.all([
+      getReviewerScope(updatedUser.id),
+      resolveSuoMotoAccessForUser(updatedUser, query)
+    ]);
 
     res.json({
       success: true,
@@ -1226,7 +1274,18 @@ exports.leaveRole = async (req, res) => {
         isImcLead: updatedUser.is_imc_lead,
         isImcMember: updatedUser.is_imc_member,
         isManagementMember: updatedUser.is_management_member,
-        isSystemAdmin: updatedUser.is_system_admin
+        isSystemAdmin: updatedUser.is_system_admin,
+        isSuoMotoMember: Boolean(updatedUser.is_suo_moto_member),
+        isSuoMotoLead: Boolean(updatedUser.is_suo_moto_lead),
+        isSuoMotoChairperson: Boolean(updatedUser.is_suo_moto_chairperson),
+        isGrievanceOfficer: Boolean(updatedUser.is_grievance_officer),
+        isEgmcMember: Boolean(updatedUser.is_egmc_member),
+        isEgmcLead: Boolean(updatedUser.is_egmc_lead),
+        isEgmcChairperson: Boolean(updatedUser.is_egmc_chairperson),
+        isIccMember: Boolean(updatedUser.is_icc_member),
+        isIccLead: Boolean(updatedUser.is_icc_lead),
+        isIccChairperson: Boolean(updatedUser.is_icc_chairperson),
+        suoMotoAccess
       }
     });
   } catch (error) {

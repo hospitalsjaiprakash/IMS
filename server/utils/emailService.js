@@ -4,7 +4,7 @@ const transporter = require('../config/mail');
 
 
 // ─── Base HTML Template ───────────────────────────────────────────────────────
-const baseTemplate = (content, title = 'JPHRC Incident Management System') => `
+const baseTemplate = (content, title = 'JPHRC Governance Portal') => `
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -24,11 +24,12 @@ const baseTemplate = (content, title = 'JPHRC Incident Management System') => `
                 <tr>
                   <td>
                     <p style="margin:0; color:#6ee7b7; font-size:11px; font-weight:600; letter-spacing:2px; text-transform:uppercase;">Jaiprakash Hospital & Research Centre</p>
-                    <h1 style="margin:4px 0 0; color:#ffffff; font-size:20px; font-weight:700;">Incident Management System</h1>
+                    <h1 style="margin:4px 0 0; color:#ffffff; font-size:20px; font-weight:700;">JPHRC Governance Portal</h1>
+                    <p style="margin:3px 0 0; color:#a7f3d0; font-size:11px; font-weight:500;">Incident · Suo Moto · Grievance Management</p>
                   </td>
                   <td align="right">
                     <div style="background:rgba(255,255,255,0.15); border-radius:8px; padding:8px 12px; display:inline-block;">
-                      <span style="color:#a7f3d0; font-size:11px; font-weight:700;">IMS NOTIFICATION</span>
+                      <span style="color:#a7f3d0; font-size:11px; font-weight:700;">PORTAL ALERT</span>
                     </div>
                   </td>
                 </tr>
@@ -45,7 +46,7 @@ const baseTemplate = (content, title = 'JPHRC Incident Management System') => `
           <tr>
             <td style="background:#f8fafc; border-top:1px solid #e2e8f0; padding: 20px 36px;">
               <p style="margin:0; color:#94a3b8; font-size:12px; line-height:1.6;">
-                This is an automated notification from <strong>JPHRC Incident Management System</strong>.<br />
+                This is an automated notification from <strong>JPHRC Governance Portal</strong>.<br />
                 Do not reply to this email. For assistance, contact <a href="mailto:admin@jaiprakashhospital.com" style="color:#059669; text-decoration:none;">admin@jaiprakashhospital.com</a>
               </p>
               <p style="margin:8px 0 0; color:#cbd5e1; font-size:11px;">

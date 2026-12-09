@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { adminApi } from '../../api';
 import { Spinner, Pagination, Alert } from '../../components/ui';
 import { ShieldCheck, Activity, Users, Lock } from 'lucide-react';
-import { formatDateTimeIST, getTodayIstIsoDate, ROLE_CONFIG, getApiErrorMessage } from '../../utils/helpers';
+import { formatDateTimeIST, getTodayIstIsoDate, ROLE_CONFIG, getApiErrorMessage, getModuleMeta } from '../../utils/helpers';
 import toast from 'react-hot-toast';
 
 const ACTION_COLORS = {
@@ -25,6 +25,8 @@ const ACTION_COLORS = {
   PRIORITY_ESCALATED: 'badge-red',
   ACCOUNT_REGISTERED: 'badge-green',
   ROLE_SWITCH: 'badge-purple',
+  SUO_MOTO_DESIGNATION_ELIGIBILITY_UPDATED: 'badge-yellow',
+  SUO_MOTO_USER_ELIGIBILITY_OVERRIDE: 'badge-purple',
 };
 
 function formatAuditActionLabel(action) {
@@ -41,6 +43,7 @@ export default function AdminAuditPage() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [action, setAction] = useState('');
+  const [moduleFilter, setModuleFilter] = useState('');
   const [isExporting, setIsExporting] = useState(false);
 
   const { data: actionOptions = [] } = useQuery({
@@ -53,8 +56,18 @@ export default function AdminAuditPage() {
     isLoading: isLoadingSystem,
     isError: isSystemError,
   } = useQuery({
-    queryKey: ['audit-logs', page, dateFrom, dateTo, action],
-    queryFn: () => adminApi.getAuditLogs({ page, limit: 50, dateFrom, dateTo, action }).then((r) => r.data),
+    queryKey: ['audit-logs', page, dateFrom, dateTo, action, moduleFilter],
+    queryFn: () =>
+      adminApi
+        .getAuditLogs({
+          page,
+          limit: 50,
+          dateFrom,
+          dateTo,
+          action,
+          ...(moduleFilter ? { module: moduleFilter } : {}),
+        })
+        .then((r) => r.data),
     enabled: activeTab === 'system',
   });
 
@@ -77,6 +90,7 @@ export default function AdminAuditPage() {
       setIsExporting(true);
       const res = await adminApi.exportAuditLogs({
         ...(action ? { action } : {}),
+        ...(moduleFilter ? { module: moduleFilter } : {}),
         ...(dateFrom ? { dateFrom } : {}),
         ...(dateTo ? { dateTo } : {}),
       });
@@ -140,6 +154,21 @@ export default function AdminAuditPage() {
         <div className="space-y-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm flex flex-wrap items-center gap-3">
             <select
+              value={moduleFilter}
+              onChange={(e) => {
+                setModuleFilter(e.target.value);
+                setPage(1);
+              }}
+              className="select w-44 font-semibold text-xs py-2"
+            >
+              <option value="">All Modules</option>
+              <option value="ims">IMS</option>
+              <option value="suo_moto">Suo Moto</option>
+              <option value="grievance">Grievance</option>
+              <option value="platform">Platform / System</option>
+            </select>
+
+            <select
               value={action}
               onChange={(e) => {
                 setAction(e.target.value);
@@ -181,11 +210,12 @@ export default function AdminAuditPage() {
               />
             </div>
 
-            {(action || dateFrom || dateTo) && (
+            {(action || moduleFilter || dateFrom || dateTo) && (
               <button
                 type="button"
                 onClick={() => {
                   setAction('');
+                  setModuleFilter('');
                   setDateFrom('');
                   setDateTo('');
                   setPage(1);
@@ -229,6 +259,7 @@ export default function AdminAuditPage() {
                     <thead>
                       <tr className="bg-slate-50/80 text-[11px] uppercase tracking-wider text-slate-500 font-bold border-b border-slate-200">
                         <th className="py-3.5 pl-6">Timestamp (IST)</th>
+                        <th className="py-3.5">Module</th>
                         <th className="py-3.5">User</th>
                         <th className="py-3.5">Action Type</th>
                         <th className="py-3.5">Reference ID</th>
@@ -239,15 +270,22 @@ export default function AdminAuditPage() {
                     <tbody className="divide-y divide-slate-100">
                       {(systemAuditData?.logs || []).length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="text-center py-14 text-slate-400 font-medium">
+                          <td colSpan={7} className="text-center py-14 text-slate-400 font-medium">
                             No system audit logs match your filter criteria.
                           </td>
                         </tr>
                       ) : (
-                        systemAuditData.logs.map((log) => (
+                        systemAuditData.logs.map((log) => {
+                          const modMeta = getModuleMeta(log.module);
+                          return (
                           <tr key={log.id} className="hover:bg-slate-50/60 transition-colors">
                             <td className="pl-6 py-4 text-xs font-mono font-medium text-slate-500 whitespace-nowrap">
                               {formatDateTimeIST(log.created_at)}
+                            </td>
+                            <td className="py-4 whitespace-nowrap">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${modMeta.badgeClass}`}>
+                                {modMeta.label}
+                              </span>
                             </td>
                             <td className="py-4">
                               <p className="text-xs font-bold text-slate-900">{log.full_name || 'System Account'}</p>
@@ -275,7 +313,8 @@ export default function AdminAuditPage() {
                               )}
                             </td>
                           </tr>
-                        ))
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
