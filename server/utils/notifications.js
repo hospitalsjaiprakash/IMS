@@ -25,14 +25,20 @@ const EMAIL_ELIGIBLE_TEMPLATES = new Set([
  */
 const createNotification = async (
   userId, incidentId, title, message, type,
-  emailPayload = null, emailTemplateKey = null
+  emailPayload = null, emailTemplateKey = null, opts = {}
 ) => {
   try {
+    const validModules = new Set(['ims', 'suo_moto', 'grievance', 'platform']);
+    const inferredModule = validModules.has(opts?.module)
+      ? opts.module
+      : (type === 'broadcast' || type === 'system_alert' ? 'platform' : 'ims');
+    const entityId = opts?.entityId || incidentId || null;
+
     // 1. Persist in-app notification
     const result = await query(
-      `INSERT INTO notifications (user_id, incident_id, title, message, type)
-       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-      [userId, incidentId || null, title, message, type]
+      `INSERT INTO notifications (user_id, incident_id, title, message, type, module, entity_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [userId, incidentId || null, title, message, type, inferredModule, entityId]
     );
 
     // Log to communication_logs

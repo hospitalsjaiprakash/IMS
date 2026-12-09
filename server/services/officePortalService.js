@@ -806,6 +806,8 @@ async function syncJobTitlesMaster(existingClient = null) {
       );
       syncedCount++;
     }
+    const { syncNewDesignationsFromHr } = require('../utils/suoMotoEligibility');
+    await syncNewDesignationsFromHr(client, jobTitles);
     if (shouldRelease) await client.query('COMMIT');
     return { syncedCount };
   } catch (err) {

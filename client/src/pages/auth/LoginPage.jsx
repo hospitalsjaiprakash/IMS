@@ -5,7 +5,6 @@ import { authApi, pingServer } from '../../api';
 import { AlertCircle, CheckCircle2, UserPlus, LogIn, ArrowLeft, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { Spinner } from '../../components/ui';
 import {
-  getRoleDashboard,
   validatePassword,
   getApiErrorMessage,
   peekPostLoginRedirect,
@@ -87,7 +86,7 @@ export default function LoginPage() {
     setServerSlow(false);
 
     if (result.success) {
-      const redirectTarget = peekPostLoginRedirect(location.state?.from) || getRoleDashboard(result.user);
+      const redirectTarget = peekPostLoginRedirect(location.state?.from) || '/hub';
       clearPostLoginRedirect();
       navigate(redirectTarget, { replace: true });
     } else {
@@ -247,7 +246,7 @@ export default function LoginPage() {
         password: forgotForm.newPassword,
       });
       if (loginResult.success) {
-        const redirectTarget = peekPostLoginRedirect(location.state?.from) || getRoleDashboard(loginResult.user);
+        const redirectTarget = peekPostLoginRedirect(location.state?.from) || '/hub';
         clearPostLoginRedirect();
         navigate(redirectTarget, { replace: true });
         return;
@@ -272,10 +271,13 @@ export default function LoginPage() {
         />
         <div className="absolute inset-0 bg-gradient-to-t from-green-900/80 to-transparent" />
         <div className="relative z-10 flex flex-col justify-end p-16 w-full text-white">
-          <p className="text-5xl lg:text-7xl font-bold font-display mb-6 tracking-tight text-white drop-shadow-lg">
-            WELCOME TO THE IMS
+          <p className="text-4xl lg:text-6xl font-bold font-display mb-4 tracking-tight text-white drop-shadow-lg">
+            JPHRC GOVERNANCE PORTAL
           </p>
-          <p className="text-3xl font-bold font-display mb-2 text-white/90">
+          <p className="text-lg lg:text-xl font-semibold text-emerald-200 mb-4 tracking-wide">
+            Incident &middot; Suo Moto &middot; Grievance Management
+          </p>
+          <p className="text-2xl lg:text-3xl font-bold font-display mb-2 text-white/90">
             Jaiprakash Hospital &amp; Research Centre
           </p>
           <p className="text-green-50 text-lg italic">Quality Healthcare at Affordable Price</p>
@@ -300,8 +302,8 @@ export default function LoginPage() {
           <div className="w-full max-w-[400px]">
             <div className="text-center mb-8">
               <img src={logoImg} alt="JPHRC Logo" className="h-28 w-auto mx-auto mb-6 drop-shadow-sm" />
-              <h1 className="text-2xl font-bold text-slate-900 font-display tracking-tight">IMS PORTAL</h1>
-              <p className="text-sm text-slate-500 mt-1">Incident Management System</p>
+              <h1 className="text-2xl font-bold text-slate-900 font-display tracking-tight">JPHRC GOVERNANCE PORTAL</h1>
+              <p className="text-sm text-slate-500 mt-1">Incident &middot; Suo Moto &middot; Grievance Management</p>
             </div>
 
             {mode === 'login' || mode === 'register' ? (

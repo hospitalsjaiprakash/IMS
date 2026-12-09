@@ -48,6 +48,11 @@ router.get('/role-audit', authenticate, authorize('system_admin'), adminControll
 router.get('/users', authenticate, authorize('system_admin'), adminController.getAllUsers);
 router.get('/users/:id/profile', authenticate, authorize('system_admin'), adminController.getUserProfile);
 router.post('/users/:id/toggle-status', authenticate, authorize('system_admin'), adminController.toggleUserActiveStatus);
+router.put('/users/:id/suo-moto-eligibility', authenticate, authorize('system_admin'), adminController.setUserSuoMotoEligibilityOverride);
+
+// Suo Moto Designation Eligibility Checklist ("In-Charge & Above" Gate)
+router.get('/suo-moto-designations', authenticate, authorize('system_admin'), adminController.getSuoMotoDesignations);
+router.put('/suo-moto-designations', authenticate, authorize('system_admin'), adminController.updateSuoMotoDesignations);
 
 // Management Members
 router.get('/management-members', authenticate, authorize('system_admin'), adminController.getManagementMembers);

@@ -2,15 +2,16 @@ import { useState, useEffect, useRef } from 'react';
 import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  LayoutDashboard, FileText, Bell, Settings, LogOut, Calendar,
-  Users, BarChart3, ChevronRight, Menu, X, Shield, Paperclip, Megaphone
+  LayoutDashboard, FileText, Bell, Settings, LogOut, Calendar, LayoutGrid,
+  Users, BarChart3, ChevronRight, Menu, X, Shield, Paperclip, Megaphone,
+  ShieldAlert, Scale, MessageSquareHeart
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useIdleLogout } from '../../hooks/useIdleLogout';
 import { useSocket } from '../../hooks/useSocket';
 import { notificationsApi, attachmentsApi } from '../../api';
 import { useQuery } from '@tanstack/react-query';
-import { timeAgo, getRoleDashboard, getDisplayRole } from '../../utils/helpers';
+import { timeAgo, getRoleDashboard, getDisplayRole, getModuleMeta } from '../../utils/helpers';
 import { AttachmentViewerModal } from '../ui';
 import toast from 'react-hot-toast';
 import logoImg from '../../assets/logo.webp';
@@ -142,17 +143,20 @@ export default function AppLayout() {
 
   const renderSidebarContent = () => {
     const isRootSystemAccount = String(user?.employeeId || '').trim() === '00000';
+    const canSeeSuoMoto = Boolean(user?.suoMotoAccess?.canSeeSuoMoto);
 
     return (
       <div className="flex flex-col h-full">
         <div className="px-4 py-4 border-b border-slate-100 bg-white flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
+          <NavLink to="/hub" onClick={() => setSidebarOpen(false)} className="flex items-center gap-3 min-w-0 group">
             <img src={logoImg} alt="JPHRC Logo" className="w-9 h-9 object-contain flex-shrink-0" />
             <div className="min-w-0">
-              <p className="text-xs font-bold text-slate-800 leading-tight">JPHRC</p>
-              <p className="text-[10px] text-slate-500 leading-tight">Incident Management</p>
+              <p className="text-xs font-bold text-slate-800 leading-tight group-hover:text-emerald-700 transition-colors">
+                JPHRC Governance
+              </p>
+              <p className="text-[10px] text-slate-500 leading-tight">IMS Workspace</p>
             </div>
-          </div>
+          </NavLink>
           {sidebarOpen && (
             <button
               type="button"
@@ -181,6 +185,32 @@ export default function AppLayout() {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5">
+          <NavLink
+            to="/hub"
+            onClick={() => setSidebarOpen(false)}
+            className="nav-item-inactive mb-2 bg-slate-100/80 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 font-semibold border border-slate-200/70"
+          >
+            <LayoutGrid size={16} className="flex-shrink-0 text-emerald-700" />
+            <span>Governance Hub</span>
+          </NavLink>
+          {canSeeSuoMoto && (
+            <NavLink
+              to="/suo-moto"
+              onClick={() => setSidebarOpen(false)}
+              className="nav-item-inactive lg:hidden text-amber-800 hover:bg-amber-50"
+            >
+              <Scale size={16} className="flex-shrink-0" />
+              <span>Switch to Suo Moto</span>
+            </NavLink>
+          )}
+          <NavLink
+            to="/grievance"
+            onClick={() => setSidebarOpen(false)}
+            className="nav-item-inactive lg:hidden text-indigo-700 hover:bg-indigo-50"
+          >
+            <MessageSquareHeart size={16} className="flex-shrink-0" />
+            <span>Switch to Grievance</span>
+          </NavLink>
           {navItems.map(({ to, icon: Icon, label, matchSearch }) => {
             if (matchSearch) {
               const isActive = location.search === matchSearch && location.pathname === to.split('?')[0];
@@ -302,11 +332,37 @@ export default function AppLayout() {
             <Menu size={20} />
           </button>
 
-          <div className="flex-1 min-w-0 flex items-center justify-between pr-4">
-            <p className="text-xs text-slate-500 hidden lg:block">
-              Jaiprakash Hospital &amp; Research Centre · Quality Health Care at Affordable Price
+          <div className="flex-1 min-w-0 flex items-center justify-between gap-3 pr-2">
+            {/* Compact Quick Module Switcher */}
+            <div className="hidden sm:flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80">
+              <NavLink
+                to="/hub"
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-white transition-colors inline-flex items-center gap-1.5"
+              >
+                <LayoutGrid size={12} /> Hub
+              </NavLink>
+              <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white text-emerald-800 shadow-xs border border-emerald-200/70 inline-flex items-center gap-1.5">
+                <ShieldAlert size={12} /> IMS
+              </span>
+              {Boolean(user?.suoMotoAccess?.canSeeSuoMoto) && (
+                <NavLink
+                  to="/suo-moto"
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-600 hover:text-amber-800 hover:bg-white transition-colors inline-flex items-center gap-1.5"
+                >
+                  <Scale size={12} /> Suo Moto
+                </NavLink>
+              )}
+              <NavLink
+                to="/grievance"
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-600 hover:text-indigo-800 hover:bg-white transition-colors inline-flex items-center gap-1.5"
+              >
+                <MessageSquareHeart size={12} /> Grievance
+              </NavLink>
+            </div>
+            <p className="text-xs text-slate-500 hidden xl:block truncate">
+              Jaiprakash Hospital &amp; Research Centre &middot; Governance Portal
             </p>
-            <div className="flex-1" />
+            <div className="flex-1 sm:hidden" />
           </div>
 
           <div className="relative" ref={notifRef}>
@@ -346,7 +402,9 @@ export default function AppLayout() {
                   {!notifData?.notifications?.length ? (
                     <div className="py-8 text-center text-sm text-slate-500">No notifications</div>
                   ) : (
-                    notifData.notifications.map((n) => (
+                    notifData.notifications.map((n) => {
+                      const modMeta = getModuleMeta(n.module);
+                      return (
                       <button
                         type="button"
                         key={n.id}
@@ -356,6 +414,12 @@ export default function AppLayout() {
                             navigate(`/incidents/${n.incident_id}`);
                           } else if (n.type === 'imc_meeting') {
                             navigate('/imc/meetings');
+                          } else if (n.module === 'suo_moto') {
+                            navigate('/suo-moto');
+                          } else if (n.module === 'grievance') {
+                            navigate('/grievance');
+                          } else if (n.module === 'platform' && n.type === 'system_alert' && user?.role === 'system_admin') {
+                            navigate('/admin/users?tab=suo_moto_eligibility');
                           } else if (n.attachment_url) {
                             if (n.attachment_url.startsWith('http')) {
                               setViewerFile({ url: n.attachment_url, name: n.attachment_name });
@@ -381,6 +445,11 @@ export default function AppLayout() {
                         <div className="flex items-start gap-2">
                           {!n.is_read && <div className="w-1.5 h-1.5 rounded-full bg-blue-500 mt-1.5 flex-shrink-0" />}
                           <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 mb-0.5">
+                              <span className={`px-1.5 py-0.25 rounded text-[9px] font-bold uppercase tracking-wider ${modMeta.badgeClass}`}>
+                                {modMeta.label}
+                              </span>
+                            </div>
                             <p className="text-sm font-medium text-slate-800 leading-snug">{n.title}</p>
                             <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">{n.message}</p>
                             <div className="flex items-center justify-between mt-1">
@@ -394,7 +463,8 @@ export default function AppLayout() {
                           </div>
                         </div>
                       </button>
-                    ))
+                      );
+                    })
                   )}
                 </div>
 

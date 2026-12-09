@@ -19,6 +19,8 @@ import { LoadingScreen } from './components/ui';
 import LoginPage from './pages/auth/LoginPage';
 
 const SettingsPage = lazy(() => import('./pages/auth/SettingsPage'));
+const ModuleHubPage = lazy(() => import('./pages/hub/ModuleHubPage'));
+const ModuleComingSoonPage = lazy(() => import('./pages/hub/ModuleComingSoonPage'));
 const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage'));
 const ImcDashboard = lazy(() => import('./pages/dashboard/ImcDashboard'));
 const ImcMeetingsPage = lazy(() => import('./pages/imc/ImcMeetingsPage'));
@@ -66,10 +68,10 @@ function ProtectedRoute({ children, roles, requireReviewer = false }) {
 }
 
 function PublicRoute({ children }) {
-  const { isAuthenticated, user } = useAuthStore();
+  const { isAuthenticated } = useAuthStore();
   const location = useLocation();
   const redirectTarget = isAuthenticated
-    ? (peekPostLoginRedirect(location.state?.from) || getRoleDashboard(user))
+    ? (peekPostLoginRedirect(location.state?.from) || '/hub')
     : null;
 
   useEffect(() => {
@@ -133,6 +135,30 @@ export default function App() {
                   }
                 />
                 <Route
+                  path="/hub"
+                  element={
+                    <ProtectedRoute>
+                      <ModuleHubPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/suo-moto/*"
+                  element={
+                    <ProtectedRoute>
+                      <ModuleComingSoonPage moduleKey="suo_moto" />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/grievance/*"
+                  element={
+                    <ProtectedRoute>
+                      <ModuleComingSoonPage moduleKey="grievance" />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
                   path="/"
                   element={
                     <ProtectedRoute>
@@ -140,7 +166,7 @@ export default function App() {
                     </ProtectedRoute>
                   }
                 >
-                  <Route index element={<Navigate to="/dashboard" replace />} />
+                  <Route index element={<Navigate to="/hub" replace />} />
 
                   {/* Employee & Reviewer Dashboard */}
                   <Route

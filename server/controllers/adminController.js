@@ -498,7 +498,7 @@ function formatIstIsoDate(dateVal = new Date()) {
 
 exports.getAuditLogs = async (req, res) => {
   try {
-    const { page = 1, limit = 50, action, dateFrom, dateTo } = req.query;
+    const { page = 1, limit = 50, action, dateFrom, dateTo, module: moduleFilter } = req.query;
     const offset = (page - 1) * limit;
 
     let where = '1=1';
@@ -506,11 +506,15 @@ exports.getAuditLogs = async (req, res) => {
     let idx = 1;
 
     if (action) { where += ` AND al.action = $${idx++}`; params.push(action); }
+    if (moduleFilter && ['ims', 'suo_moto', 'grievance', 'platform'].includes(String(moduleFilter).toLowerCase())) {
+      where += ` AND COALESCE(al.module, 'ims') = $${idx++}`;
+      params.push(String(moduleFilter).toLowerCase());
+    }
     if (dateFrom) { where += ` AND al.created_at >= $${idx++}::date`; params.push(dateFrom); }
     if (dateTo) { where += ` AND al.created_at < ($${idx++}::date + INTERVAL '1 day')`; params.push(dateTo); }
 
     const result = await query(
-      `SELECT al.id, al.user_id, al.incident_id, al.action, al.details, al.ip_address,
+      `SELECT al.id, al.user_id, al.incident_id, al.module, al.entity_id, al.action, al.details, al.ip_address,
               (al.created_at AT TIME ZONE 'Asia/Kolkata') AS created_at,
               u.full_name, u.employee_id, i.reference_id
        FROM audit_logs al
@@ -540,7 +544,7 @@ exports.getAuditLogs = async (req, res) => {
 
 exports.exportAuditLogs = async (req, res) => {
   try {
-    const { action, dateFrom, dateTo } = req.query;
+    const { action, dateFrom, dateTo, module: moduleFilter } = req.query;
 
     let where = '1=1';
     const params = [];
@@ -549,9 +553,13 @@ exports.exportAuditLogs = async (req, res) => {
     if (action) { where += ` AND al.action = $${idx++}`; params.push(action); }
     if (dateFrom) { where += ` AND al.created_at >= $${idx++}::date`; params.push(dateFrom); }
     if (dateTo) { where += ` AND al.created_at < ($${idx++}::date + INTERVAL '1 day')`; params.push(dateTo); }
+    if (moduleFilter && ['ims', 'suo_moto', 'grievance', 'platform'].includes(String(moduleFilter).toLowerCase())) {
+      where += ` AND COALESCE(al.module, 'ims') = $${idx++}`;
+      params.push(String(moduleFilter).toLowerCase());
+    }
 
     const result = await query(
-      `SELECT al.id, al.user_id, al.incident_id, al.action, al.details, al.ip_address,
+      `SELECT al.id, al.user_id, al.incident_id, COALESCE(al.module, 'ims') AS module, al.action, al.details, al.ip_address,
               (al.created_at AT TIME ZONE 'Asia/Kolkata') AS created_at,
               u.full_name, u.employee_id, i.reference_id
        FROM audit_logs al
@@ -2463,6 +2471,217 @@ exports.deleteDepartmentGroup = async (req, res) => {
   } catch (error) {
     console.error('Error deleting department group:', error);
     res.status(500).json({ error: 'Failed to delete department group.' });
+  }
+};
+
+// =============================================
+// SUO MOTO DESIGNATION ELIGIBILITY CHECKLIST & PER-EMPLOYEE OVERRIDE (Phase 1)
+// =============================================
+exports.getSuoMotoDesignations = async (req, res) => {
+  try {
+    // Ensure any newly synced designations from master_employees / hrms_job_titles are present
+    await query(
+      `INSERT INTO suo_moto_designation_eligibility (designation_key, designation_name, job_title_id, is_eligible, is_new_from_sync)
+       SELECT DISTINCT ON (UPPER(TRIM(src.designation_name)))
+              UPPER(TRIM(src.designation_name)) AS designation_key,
+              TRIM(src.designation_name) AS designation_name,
+              src.job_title_id,
+              FALSE,
+              FALSE
+       FROM (
+         SELECT name AS designation_name, job_title_id FROM hrms_job_titles WHERE name IS NOT NULL AND TRIM(name) <> ''
+         UNION ALL
+         SELECT designation AS designation_name, job_title_id FROM master_employees WHERE designation IS NOT NULL AND TRIM(designation) <> ''
+       ) src
+       ORDER BY UPPER(TRIM(src.designation_name)), src.job_title_id NULLS LAST
+       ON CONFLICT (designation_key) DO NOTHING`
+    );
+
+    const [desigRes, overridesRes] = await Promise.all([
+      query(
+        `SELECT e.id, e.designation_key, e.designation_name, e.job_title_id,
+                e.is_eligible, e.is_new_from_sync, e.updated_at,
+                u_upd.full_name AS updated_by_name,
+                COALESCE(cnt.active_staff_count, 0)::int AS active_staff_count
+         FROM suo_moto_designation_eligibility e
+         LEFT JOIN users u_upd ON u_upd.id = e.updated_by
+         LEFT JOIN (
+           SELECT UPPER(TRIM(designation)) AS dkey, COUNT(*)::int AS active_staff_count
+           FROM master_employees
+           WHERE designation IS NOT NULL
+             AND TRIM(designation) <> ''
+             AND COALESCE(status, 'active') NOT IN ('inactive', 'terminated', 'deleted')
+           GROUP BY UPPER(TRIM(designation))
+         ) cnt ON cnt.dkey = e.designation_key
+         ORDER BY e.is_new_from_sync DESC, e.is_eligible DESC, cnt.active_staff_count DESC NULLS LAST, e.designation_name ASC`
+      ),
+      query(
+        `SELECT u.id, u.employee_id, u.full_name, u.department,
+                COALESCE(me.designation, u.designation) AS designation,
+                u.suo_moto_eligibility_override,
+                u.suo_moto_eligibility_override_reason,
+                u.suo_moto_eligibility_override_at,
+                u_by.full_name AS override_by_name
+         FROM users u
+         LEFT JOIN master_employees me ON me.employee_id = u.employee_id
+         LEFT JOIN users u_by ON u_by.id = u.suo_moto_eligibility_override_by
+         WHERE u.suo_moto_eligibility_override IS NOT NULL
+         ORDER BY u.suo_moto_eligibility_override_at DESC NULLS LAST, u.full_name ASC`
+      )
+    ]);
+
+    const designations = desigRes.rows;
+    const summary = {
+      totalDesignations: designations.length,
+      eligibleDesignations: designations.filter((d) => d.is_eligible).length,
+      newUnreviewedCount: designations.filter((d) => d.is_new_from_sync).length,
+      eligibleStaffCount: designations.filter((d) => d.is_eligible).reduce((acc, d) => acc + (d.active_staff_count || 0), 0),
+      overrideCount: overridesRes.rows.length
+    };
+
+    res.json({
+      designations,
+      overrides: overridesRes.rows,
+      summary
+    });
+  } catch (error) {
+    console.error('[GET /admin/suo-moto-designations] error:', error);
+    res.status(500).json({ error: 'Failed to load Suo Moto designation eligibility checklist.' });
+  }
+};
+
+exports.updateSuoMotoDesignations = async (req, res) => {
+  const client = await getClient();
+  try {
+    const updates = Array.isArray(req.body?.updates) ? req.body.updates : [];
+    if (updates.length === 0) {
+      return res.status(400).json({ error: 'Please provide at least one designation update.' });
+    }
+
+    await client.query('BEGIN');
+    const changed = [];
+
+    for (const item of updates) {
+      const id = Number(item?.id);
+      const isEligible = Boolean(item?.isEligible ?? item?.is_eligible);
+      if (!Number.isInteger(id) || id <= 0) continue;
+
+      const prevRes = await client.query(
+        'SELECT id, designation_name, is_eligible, is_new_from_sync FROM suo_moto_designation_eligibility WHERE id = $1 FOR UPDATE',
+        [id]
+      );
+      if (!prevRes.rows.length) continue;
+      const prev = prevRes.rows[0];
+
+      await client.query(
+        `UPDATE suo_moto_designation_eligibility
+         SET is_eligible = $1,
+             is_new_from_sync = FALSE,
+             updated_by = $2,
+             updated_at = NOW()
+         WHERE id = $3`,
+        [isEligible, req.user.id, id]
+      );
+
+      if (prev.is_eligible !== isEligible || prev.is_new_from_sync) {
+        changed.push({
+          id,
+          designation: prev.designation_name,
+          from: prev.is_eligible,
+          to: isEligible
+        });
+      }
+    }
+
+    await client.query('COMMIT');
+
+    await auditLog(
+      req.user.id,
+      'SUO_MOTO_DESIGNATION_ELIGIBILITY_UPDATED',
+      null,
+      { changedCount: changed.length, changes: changed },
+      req.ip,
+      { module: 'platform' }
+    );
+
+    res.json({
+      success: true,
+      message: `Updated Suo Moto eligibility for ${changed.length} designation(s).`,
+      changed
+    });
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    console.error('[PUT /admin/suo-moto-designations] error:', error);
+    res.status(500).json({ error: 'Failed to update Suo Moto designation eligibility.' });
+  } finally {
+    client.release();
+  }
+};
+
+exports.setUserSuoMotoEligibilityOverride = async (req, res) => {
+  try {
+    const targetParam = String(req.params.id || '').trim();
+    const rawOverride = req.body?.override;
+    const reason = String(req.body?.reason || '').trim();
+
+    if (rawOverride !== null && rawOverride !== true && rawOverride !== false) {
+      return res.status(400).json({ error: 'Override must be true (Grant), false (Deny), or null (Reset to HR Designation Default).' });
+    }
+    if (rawOverride !== null && !reason) {
+      return res.status(400).json({ error: 'A reason is required when setting an individual Suo Moto eligibility override.' });
+    }
+
+    // Lookup user by UUID or employee_id
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetParam);
+    const userRes = await query(
+      isUuid
+        ? 'SELECT id, employee_id, full_name, designation, suo_moto_eligibility_override FROM users WHERE id = $1 LIMIT 1'
+        : 'SELECT id, employee_id, full_name, designation, suo_moto_eligibility_override FROM users WHERE UPPER(employee_id) = UPPER($1) LIMIT 1',
+      [targetParam]
+    );
+    if (!userRes.rows.length) {
+      return res.status(404).json({ error: 'Registered user account not found for this employee. The employee must activate their account first.' });
+    }
+    const target = userRes.rows[0];
+    if (String(target.employee_id || '').trim() === '00000') {
+      return res.status(400).json({ error: 'Cannot set staff Suo Moto override on Root System Admin (00000).' });
+    }
+
+    await query(
+      `UPDATE users
+       SET suo_moto_eligibility_override = $1,
+           suo_moto_eligibility_override_reason = $2,
+           suo_moto_eligibility_override_by = $3,
+           suo_moto_eligibility_override_at = CASE WHEN $1::boolean IS NULL THEN NULL ELSE NOW() END,
+           updated_at = NOW()
+       WHERE id = $4`,
+      [rawOverride, rawOverride === null ? null : reason, rawOverride === null ? null : req.user.id, target.id]
+    );
+
+    await auditLog(
+      req.user.id,
+      'SUO_MOTO_USER_ELIGIBILITY_OVERRIDE',
+      null,
+      {
+        targetUserId: target.id,
+        employeeId: target.employee_id,
+        fullName: target.full_name,
+        previousOverride: target.suo_moto_eligibility_override,
+        newOverride: rawOverride,
+        reason: reason || 'Reset to HR Designation Default'
+      },
+      req.ip,
+      { module: 'platform', entityId: target.id }
+    );
+
+    const statusLabel = rawOverride === true ? 'Granted' : rawOverride === false ? 'Denied' : 'Reset to HR Default';
+    res.json({
+      success: true,
+      message: `Suo Moto eligibility for ${target.full_name} (${target.employee_id}): ${statusLabel}.`
+    });
+  } catch (error) {
+    console.error('[PUT /admin/users/:id/suo-moto-eligibility] error:', error);
+    res.status(500).json({ error: 'Failed to update employee Suo Moto eligibility override.' });
   }
 };
 

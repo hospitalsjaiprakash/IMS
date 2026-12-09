@@ -6,9 +6,9 @@ import { useAuthStore } from '../../store/authStore';
 import { Spinner, Alert, Pagination, AttachmentViewerModal } from '../../components/ui';
 import {
   Bell, Check, Clock, CheckCheck, MailOpen, Mail, FileText,
-  LayoutDashboard, FilePlus, ChevronRight, Info, RefreshCw, Users, Paperclip
+  LayoutDashboard, LayoutGrid, FilePlus, ChevronRight, Info, RefreshCw, Users, Paperclip
 } from 'lucide-react';
-import { timeAgo, getRoleDashboard, getApiErrorMessage } from '../../utils/helpers';
+import { timeAgo, getRoleDashboard, getApiErrorMessage, getModuleMeta } from '../../utils/helpers';
 import toast from 'react-hot-toast';
 
 export default function NotificationsPage() {
@@ -16,17 +16,22 @@ export default function NotificationsPage() {
   const navigate = useNavigate();
   const { user } = useAuthStore();
   const [page, setPage] = useState(1);
+  const [moduleFilter, setModuleFilter] = useState(''); // '' | 'ims' | 'suo_moto' | 'grievance' | 'platform'
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerFile, setViewerFile] = useState(null);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['notifications', 'page', page],
-    queryFn: () => notificationsApi.list({ page, limit: 25 }).then(r => r.data),
+    queryKey: ['notifications', 'page', page, moduleFilter],
+    queryFn: () =>
+      notificationsApi
+        .list({ page, limit: 25, ...(moduleFilter ? { module: moduleFilter } : {}) })
+        .then((r) => r.data),
   });
 
   const notifications = data?.notifications || [];
   const totalCount = data?.total ?? notifications.length;
-  const unreadCount = data?.unreadCount ?? notifications.filter(n => !n.is_read).length;
+  const unreadCount = data?.unreadCount ?? notifications.filter((n) => !n.is_read).length;
+  const unreadByModule = data?.unreadByModule || { ims: 0, suo_moto: 0, grievance: 0, platform: 0 };
   const totalPages = data?.totalPages ?? Math.max(1, Math.ceil(totalCount / 25));
   const readCount = Math.max(0, totalCount - unreadCount);
 
@@ -73,6 +78,12 @@ export default function NotificationsPage() {
       navigate(`/incidents/${encodeURIComponent(notif.incident_id)}`);
     } else if (notif.type === 'imc_meeting') {
       navigate('/imc/meetings');
+    } else if (notif.module === 'suo_moto') {
+      navigate('/suo-moto');
+    } else if (notif.module === 'grievance') {
+      navigate('/grievance');
+    } else if (notif.module === 'platform' && notif.type === 'system_alert' && user?.role === 'system_admin') {
+      navigate('/admin/users?tab=suo_moto_eligibility');
     } else if (notif.attachment_url) {
       await handleOpenAttachment(notif);
     }
@@ -91,6 +102,7 @@ export default function NotificationsPage() {
   }
 
   const quickLinks = [
+    { label: 'Governance Hub', icon: LayoutGrid, to: '/hub', color: 'text-emerald-700 bg-emerald-50' },
     { label: 'Dashboard', icon: LayoutDashboard, to: getRoleDashboard(user), color: 'text-green-600 bg-green-50' },
     { label: 'Incidents', icon: FileText, to: '/incidents', color: 'text-blue-600 bg-blue-50' },
     user?.role === 'system_admin'
@@ -98,6 +110,15 @@ export default function NotificationsPage() {
       : ['imc', 'head_management'].includes(user?.role)
         ? { label: 'Employee Directory', icon: Users, to: '/employees', color: 'text-indigo-600 bg-indigo-50' }
         : { label: 'Report Incident', icon: FilePlus, to: '/incidents/new', color: 'text-indigo-600 bg-indigo-50' },
+  ];
+
+  const showSuoMotoTab = Boolean(user?.suoMotoAccess?.canSeeSuoMoto || (unreadByModule.suo_moto || 0) > 0);
+  const moduleTabs = [
+    { key: '', label: 'All Modules', unread: unreadCount },
+    { key: 'ims', label: 'IMS', unread: unreadByModule.ims || 0 },
+    ...(showSuoMotoTab ? [{ key: 'suo_moto', label: 'Suo Moto', unread: unreadByModule.suo_moto || 0 }] : []),
+    { key: 'grievance', label: 'Grievance', unread: unreadByModule.grievance || 0 },
+    { key: 'platform', label: 'System', unread: unreadByModule.platform || 0 },
   ];
 
   return (
@@ -127,6 +148,39 @@ export default function NotificationsPage() {
         )}
       </div>
 
+      {/* Module Filter Tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        {moduleTabs.map((tab) => {
+          const isActive = moduleFilter === tab.key;
+          return (
+            <button
+              type="button"
+              key={tab.key || 'all'}
+              onClick={() => {
+                setModuleFilter(tab.key);
+                setPage(1);
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-2 border ${
+                isActive
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {tab.unread > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                    isActive ? 'bg-white/20 text-white' : 'bg-blue-50 text-blue-700'
+                  }`}
+                >
+                  {tab.unread}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Two-column layout */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-4">
@@ -137,14 +191,16 @@ export default function NotificationsPage() {
                   <Bell size={32} className="text-slate-300" />
                 </div>
                 <p className="font-medium text-slate-700">No notifications yet</p>
-                <p className="text-sm text-slate-400 mt-1">You&apos;ll be notified when something happens to your incidents.</p>
+                <p className="text-sm text-slate-400 mt-1">You&apos;ll be notified when something happens across your governance workspaces.</p>
               </div>
             ) : (
-              notifications.map(notif => (
+              notifications.map((notif) => {
+                const modMeta = getModuleMeta(notif.module);
+                return (
                 <div
                   key={notif.id}
                   onClick={() => handleNotificationClick(notif)}
-                  className={`p-4 flex items-start gap-4 transition-colors ${notif.incident_id || notif.attachment_url ? 'cursor-pointer' : ''} ${!notif.is_read ? 'bg-blue-50/40 hover:bg-blue-50/70' : 'hover:bg-slate-50'}`}
+                  className={`p-4 flex items-start gap-4 transition-colors ${notif.incident_id || notif.attachment_url || notif.type === 'imc_meeting' ? 'cursor-pointer' : ''} ${!notif.is_read ? 'bg-blue-50/40 hover:bg-blue-50/70' : 'hover:bg-slate-50'}`}
                 >
                   <div className="mt-1.5 flex-shrink-0">
                     {!notif.is_read ? (
@@ -156,9 +212,14 @@ export default function NotificationsPage() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-4">
                       <div>
-                        <h3 className={`text-sm ${!notif.is_read ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'}`}>
-                          {notif.title}
-                        </h3>
+                        <div className="flex flex-wrap items-center gap-2 mb-0.5">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${modMeta.badgeClass}`}>
+                            {modMeta.label}
+                          </span>
+                          <h3 className={`text-sm ${!notif.is_read ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'}`}>
+                            {notif.title}
+                          </h3>
+                        </div>
                         <p className={`text-sm mt-0.5 ${!notif.is_read ? 'text-slate-700' : 'text-slate-500'}`}>
                           {notif.message}
                         </p>
@@ -197,7 +258,8 @@ export default function NotificationsPage() {
                     </div>
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
 

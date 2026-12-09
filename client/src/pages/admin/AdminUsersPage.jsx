@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { adminApi, metaApi, masterEmployeesApi } from '../../api';
 import { Spinner, Modal, Alert, SeverityBadge, StatusBadge } from '../../components/ui';
 import StaffDirectoryTab from '../../components/admin/StaffDirectoryTab';
@@ -8,17 +8,38 @@ import CommitteeRoleTab from '../../components/admin/CommitteeRoleTab';
 import CategoryMappingTab from '../../components/admin/CategoryMappingTab';
 import DepartmentGroupsTab from '../../components/admin/DepartmentGroupsTab';
 import HrmsSyncTab from '../../components/admin/HrmsSyncTab';
+import DesignationEligibilityTab from '../../components/admin/DesignationEligibilityTab';
 import EmployeeAutocomplete from '../../components/admin/EmployeeAutocomplete';
 import {
   Users, Lock, ShieldCheck, Award, Tag, Layers, Activity, RefreshCw, CloudDownload,
-  ArrowLeft, Briefcase, Building, Phone, FileText, UserCheck, AlertCircle, User, Building2
+  ArrowLeft, Briefcase, Building, Phone, FileText, UserCheck, AlertCircle, User, Building2, Scale
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { formatDate, formatDateTime, getApiErrorMessage } from '../../utils/helpers';
 
+const VALID_ADMIN_USER_TABS = new Set([
+  'employee',
+  'system_admin',
+  'imc',
+  'management',
+  'mapping',
+  'dept_groups',
+  'suo_moto_eligibility',
+  'hrms',
+]);
+
 export default function AdminUsersPage() {
   const qc = useQueryClient();
-  const [activeCard, setActiveCard] = useState('employee'); // 'employee' | 'system_admin' | 'imc' | 'management' | 'mapping' | 'hrms'
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const [localTab, setLocalTab] = useState('employee');
+  const activeCard = VALID_ADMIN_USER_TABS.has(requestedTab) ? requestedTab : localTab;
+  const setActiveCard = (nextTab) => {
+    setLocalTab(nextTab);
+    if (searchParams.get('tab')) {
+      setSearchParams({}, { replace: true });
+    }
+  };
   const [tabSearch, setTabSearch] = useState('');
 
   const [showAssignModal, setShowAssignModal] = useState(false);
@@ -60,6 +81,12 @@ export default function AdminUsersPage() {
     queryFn: () => masterEmployeesApi.getSyncStatus().then((r) => r.data?.data || {}),
   });
 
+  const { data: suoMotoDesigData } = useQuery({
+    queryKey: ['suo-moto-designations'],
+    queryFn: () => adminApi.getSuoMotoDesignations().then((r) => r.data),
+  });
+  const newUnreviewedDesignations = suoMotoDesigData?.summary?.newUnreviewedCount || 0;
+
   const { data: userProfileData, isLoading: isLoadingProfile, isError: isProfileError } = useQuery({
     queryKey: ['user-profile', selectedProfileUser?.id],
     queryFn: () => adminApi.getUserProfile(selectedProfileUser.id).then((r) => r.data),
@@ -92,6 +119,8 @@ export default function AdminUsersPage() {
       qc.invalidateQueries({ queryKey: ['admin-users'] });
       qc.invalidateQueries({ queryKey: ['hrms-sync-status'] });
       qc.invalidateQueries({ queryKey: ['hrms-webhook-logs'] });
+      qc.invalidateQueries({ queryKey: ['suo-moto-designations'] });
+      qc.invalidateQueries({ queryKey: ['platform-hub-summary'] });
     },
     onError: (err) => toast.error(getApiErrorMessage(err, 'Failed to synchronize with OfficePortal HRMS API')),
   });
@@ -312,6 +341,7 @@ export default function AdminUsersPage() {
             { id: 'management', label: 'Management', icon: Award, activeCls: 'text-purple-600', minW: 'min-w-[120px]' },
             { id: 'mapping', label: 'Category Mapping', icon: Tag, activeCls: 'text-amber-600', minW: 'min-w-[130px]' },
             { id: 'dept_groups', label: 'Department Groups', icon: Layers, activeCls: 'text-teal-600', minW: 'min-w-[145px]' },
+            { id: 'suo_moto_eligibility', label: 'Suo Moto Eligibility', icon: Scale, activeCls: 'text-amber-700', minW: 'min-w-[155px]', badgeCount: newUnreviewedDesignations },
             { id: 'hrms', label: 'HRMS Sync & API Health', icon: Activity, activeCls: 'text-emerald-700', minW: 'min-w-[150px]' },
           ].map((tab) => {
             const TabIcon = tab.icon;
@@ -331,6 +361,11 @@ export default function AdminUsersPage() {
                 }`}
               >
                 <TabIcon size={14} /> {tab.label}
+                {tab.badgeCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white leading-none">
+                    {tab.badgeCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -426,6 +461,13 @@ export default function AdminUsersPage() {
         <DepartmentGroupsTab
           tabSearch={tabSearch}
           onTabSearchChange={setTabSearch}
+        />
+      )}
+
+      {activeCard === 'suo_moto_eligibility' && (
+        <DesignationEligibilityTab
+          masterEmployees={masterEmployees}
+          isLoadingMaster={isLoadingMaster}
         />
       )}
 
