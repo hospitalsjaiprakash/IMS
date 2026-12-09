@@ -34,7 +34,16 @@ function getIncidentUrl(incidentId) {
   return `${baseUrl.replace(/\/$/, '')}/incidents/${incidentId}`;
 }
 
+/**
+ * Returns the standalone IMC Committee Meetings page URL
+ */
+function getImcMeetingsUrl() {
+  const baseUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+  return `${baseUrl.replace(/\/$/, '')}/imc/meetings`;
+}
+
 module.exports = {
   generateIncidentQrCode,
-  getIncidentUrl
+  getIncidentUrl,
+  getImcMeetingsUrl
 };

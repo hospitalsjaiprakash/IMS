@@ -23,7 +23,6 @@ const {
   isPrimaryLetterRecipient,
   recalculatePostDispatchIncidentStatus
 } = require('../utils/imcRecipients');
-const { autoCancelOpenMeetingsForIncident, notifyCancelledMeetings } = require('./incidentMeetingsController');
 
 /**
  * Helper to normalize template keys between frontend and database check constraints
@@ -948,29 +947,10 @@ exports.submitManagementLetterDecision = async (req, res) => {
       }
     });
 
-    let autoCancelledMeetings = [];
-    if (nextStatus === 'closed') {
-      autoCancelledMeetings = await autoCancelOpenMeetingsForIncident(
-        client,
-        id,
-        req.user,
-        'Incident officially closed upon Management letter approval'
-      );
-    }
-
     await client.query('COMMIT');
 
     // ── POST-COMMIT ASYNCHRONOUS NOTIFICATIONS & EMAIL DISPATCH (NON-BLOCKING) ──
     try {
-      if (autoCancelledMeetings.length > 0) {
-        await notifyCancelledMeetings(
-          incident,
-          autoCancelledMeetings,
-          'Incident officially closed upon Management letter approval',
-          req.user.full_name || 'Executive Management'
-        ).catch(() => {});
-      }
-
       const incidentUrl = getIncidentUrl(id);
       const approverName = req.user.full_name || 'Executive Management Authority';
 
@@ -1849,23 +1829,7 @@ exports.managementCloseLetterFollowups = async (req, res) => {
       payload: { closureNotes }
     });
 
-    const autoCancelledMeetings = await autoCancelOpenMeetingsForIncident(
-      client,
-      id,
-      req.user,
-      'Incident officially closed by Executive Management'
-    );
-
     await client.query('COMMIT');
-
-    if (autoCancelledMeetings.length > 0) {
-      await notifyCancelledMeetings(
-        incident,
-        autoCancelledMeetings,
-        'Incident officially closed by Executive Management',
-        req.user.full_name || 'Executive Management'
-      ).catch(() => {});
-    }
 
     if (incident.reporter_id) {
       await createNotification(

@@ -71,6 +71,8 @@ export default function NotificationsPage() {
     }
     if (notif.incident_id) {
       navigate(`/incidents/${encodeURIComponent(notif.incident_id)}`);
+    } else if (notif.type === 'imc_meeting') {
+      navigate('/imc/meetings');
     } else if (notif.attachment_url) {
       await handleOpenAttachment(notif);
     }

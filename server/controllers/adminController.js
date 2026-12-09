@@ -1802,10 +1802,13 @@ exports.searchEmployeeProfile = async (req, res) => {
 exports.getAllAttachments = async (req, res) => {
   try {
     const queryStr = `
-      SELECT a.id, a.incident_id, a.uploader_id, a.stage, a.original_filename, a.stored_filename, a.file_size, a.mime_type, a.created_at, 
-             i.reference_id, i.incident_date, u.full_name as uploader_name
+      SELECT a.id, a.incident_id, a.meeting_id, a.uploader_id, a.stage, a.original_filename, a.stored_filename, a.file_size, a.mime_type, a.created_at,
+             COALESCE(i.reference_id, m.meeting_ref, 'GENERAL') AS reference_id,
+             COALESCE(i.incident_date, m.meeting_date) AS incident_date,
+             u.full_name AS uploader_name
       FROM attachments a
-      JOIN incidents i ON a.incident_id = i.id
+      LEFT JOIN incidents i ON a.incident_id = i.id
+      LEFT JOIN imc_meetings m ON a.meeting_id = m.id
       LEFT JOIN users u ON a.uploader_id = u.id
       ORDER BY a.created_at DESC
     `;

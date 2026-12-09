@@ -21,6 +21,7 @@ import LoginPage from './pages/auth/LoginPage';
 const SettingsPage = lazy(() => import('./pages/auth/SettingsPage'));
 const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage'));
 const ImcDashboard = lazy(() => import('./pages/dashboard/ImcDashboard'));
+const ImcMeetingsPage = lazy(() => import('./pages/imc/ImcMeetingsPage'));
 const ManagementDashboard = lazy(() => import('./pages/dashboard/ManagementDashboard'));
 const SystemAdminDashboard = lazy(() => import('./pages/dashboard/SystemAdminDashboard'));
 const CategoryDetailPage = lazy(() => import('./pages/dashboard/CategoryDetailPage'));
@@ -165,6 +166,14 @@ export default function App() {
                     element={
                       <ProtectedRoute roles={['imc']}>
                         <ImcDashboard />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="imc/meetings"
+                    element={
+                      <ProtectedRoute roles={['imc', 'head_management', 'system_admin']}>
+                        <ImcMeetingsPage />
                       </ProtectedRoute>
                     }
                   />

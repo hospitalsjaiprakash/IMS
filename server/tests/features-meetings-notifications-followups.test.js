@@ -31,6 +31,7 @@ describe('Features 1, 2 & 3: IMC Meetings, Convenor-Only Notifications, and Foll
   const createdUserIds = [];
   const createdMasterIds = [];
   const createdIncidentIds = [];
+  const createdMeetingIds = [];
   const createdCategoryIds = [];
 
   let mainLocationId;
@@ -151,10 +152,13 @@ describe('Features 1, 2 & 3: IMC Meetings, Convenor-Only Notifications, and Foll
       `UPDATE system_config SET updated_by = NULL WHERE updated_by = ANY($1::uuid[])`,
       [createdUserIds]
     ).catch(() => {});
+    for (const mid of createdMeetingIds) {
+      await query('DELETE FROM attachments WHERE meeting_id = $1', [mid]).catch(() => {});
+      await query('DELETE FROM imc_meetings WHERE id = $1', [mid]).catch(() => {});
+    }
     for (const id of createdIncidentIds) {
       await query('DELETE FROM notifications WHERE incident_id = $1', [id]).catch(() => {});
       await query('DELETE FROM audit_logs WHERE incident_id = $1', [id]).catch(() => {});
-      await query('DELETE FROM imc_meetings WHERE incident_id = $1', [id]).catch(() => {});
       await query('DELETE FROM incident_events WHERE incident_id = $1', [id]).catch(() => {});
       await query('DELETE FROM incident_trainers WHERE incident_id = $1', [id]).catch(() => {});
       await query('DELETE FROM incident_letter_versions WHERE incident_id = $1', [id]).catch(() => {});
@@ -200,13 +204,13 @@ describe('Features 1, 2 & 3: IMC Meetings, Convenor-Only Notifications, and Foll
     assert.ok(callIdx >= 2);
   });
 
-  test('F1 & F2: Intake notifies Reporter + Reviewer + Convenor ONLY (regular IMC Member stays silent until Meeting scheduled); meetings enforce strict Convenor-only, post-dept-feedback, reschedule, complete, cancel, 1-day reminder & privacy', async () => {
+  test('F1 (General IMC Meetings) & F2 (Convenor-Only Intake/Workflow): Regular IMC Member stays silent on incident flow until General Meeting scheduled; meetings enforce Convenor-only writes, privileged reads, IMC/MTG numbering, overlaps, edit vs reschedule, silent completion + editable/removable minutes, cancel & 1-day reminder', async () => {
     const todayIst = getIstDateString();
     const tomorrowIst = addDaysToIsoDate(todayIst, 1);
     const dayAfterIst = addDaysToIsoDate(todayIst, 2);
     const yesterdayIst = addDaysToIsoDate(todayIst, -1);
 
-    // 1. Create incident
+    // 1. Create incident -> Reporter + Reviewer + IMC Convenor notified; regular IMC Member NOT notified!
     const createRes = await request(app)
       .post('/api/incidents')
       .set('Authorization', `Bearer ${reporterToken}`)
@@ -218,14 +222,13 @@ describe('Features 1, 2 & 3: IMC Meetings, Convenor-Only Notifications, and Foll
         occurredTo: 'Process Flow',
         incidentCategories: [testCat.name],
         categoryTypeMap: { [testCat.name]: 'Others' },
-        description: `F1/F2 intake and meeting test ${tag}`
+        description: `F1/F2 intake and general meeting test ${tag}`
       })
       .expect(201);
 
     const incId = createRes.body.incident.id;
     createdIncidentIds.push(incId);
 
-    // Check intake notifications: Reporter + Reviewer + IMC Convenor notified; regular IMC Member NOT notified!
     const intakeNotifs = await query(
       `SELECT user_id, title FROM notifications WHERE incident_id = $1`,
       [incId]
@@ -236,19 +239,7 @@ describe('Features 1, 2 & 3: IMC Meetings, Convenor-Only Notifications, and Foll
     assert.equal(notifiedUserIds.has(imcLeadUser.id), true, 'IMC Lead / Convenor must receive intake alert');
     assert.equal(notifiedUserIds.has(imcMemberUser.id), false, 'Regular IMC Member must NOT receive intake alert');
 
-    // 2. Scheduling meeting BEFORE department feedback is blocked (F1.2 B)
-    await request(app)
-      .post(`/api/incidents/${incId}/meetings`)
-      .set('Authorization', `Bearer ${imcLeadToken}`)
-      .send({
-        meetingDate: tomorrowIst,
-        startTime: '11:00',
-        venue: 'Conference Room A',
-        agenda: 'Early review'
-      })
-      .expect(400);
-
-    // 3. Reviewer submits feedback -> Convenor notified, regular IMC Member STILL has zero notifications
+    // 2. Reviewer submits feedback -> Convenor notified, regular IMC Member STILL has zero notifications
     await request(app)
       .post(`/api/incidents/${incId}/hod-feedback`)
       .set('Authorization', `Bearer ${reviewerToken}`)
@@ -261,7 +252,7 @@ describe('Features 1, 2 & 3: IMC Meetings, Convenor-Only Notifications, and Foll
     );
     assert.equal(afterFbMemberNotifs.rows.length, 0, 'Regular IMC Member must remain silent after dept feedback');
 
-    // 4. Priority Escalation notifies Management, NOT regular IMC Member (F2.2 A)
+    // 3. Priority Escalation notifies Management & Convenors, NOT regular IMC Member (F2.2 A)
     await request(app)
       .post(`/api/incidents/${incId}/escalate-priority`)
       .set('Authorization', `Bearer ${imcLeadToken}`)
@@ -273,71 +264,143 @@ describe('Features 1, 2 & 3: IMC Meetings, Convenor-Only Notifications, and Foll
     );
     assert.equal(afterEscMemberNotifs.rows.length, 0, 'Regular IMC Member must remain silent on priority escalation');
 
-    // 5. Strict Convenor-only enforcement on scheduling meetings (F1.1 A): Admin & Regular IMC Member rejected with 403
+    // 4. Privileged read vs Employee block on /api/imc-meetings
     await request(app)
-      .post(`/api/incidents/${incId}/meetings`)
+      .get('/api/imc-meetings')
+      .set('Authorization', `Bearer ${reporterToken}`)
+      .expect(403);
+
+    await request(app)
+      .get('/api/imc-meetings/upcoming')
+      .set('Authorization', `Bearer ${reporterToken}`)
+      .expect(403);
+
+    await request(app)
+      .get('/api/imc-meetings')
+      .set('Authorization', `Bearer ${mgmtToken}`)
+      .expect(200);
+
+    await request(app)
+      .get('/api/imc-meetings')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ meetingDate: tomorrowIst, startTime: '11:00', venue: 'Board Room', agenda: 'Admin attempt' })
-      .expect(403);
+      .expect(200);
 
-    await request(app)
-      .post(`/api/incidents/${incId}/meetings`)
-      .set('Authorization', `Bearer ${imcMemberToken}`)
-      .send({ meetingDate: tomorrowIst, startTime: '11:00', venue: 'Board Room', agenda: 'Member attempt' })
-      .expect(403);
+    // 5. Strict Convenor-only write enforcement: Admin, Management, Regular IMC Member & Employee rejected with 403
+    for (const token of [adminToken, mgmtToken, imcMemberToken, reporterToken]) {
+      await request(app)
+        .post('/api/imc-meetings')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          title: 'Unauthorized attempt',
+          meetingDate: tomorrowIst,
+          startTime: '11:00',
+          venue: 'Board Room',
+          agenda: 'Blocked'
+        })
+        .expect(403);
+    }
 
-    // 6. Past date and endTime <= startTime rejected (400)
+    // 6. Validation: missing title, past date, and endTime <= startTime rejected (400)
     await request(app)
-      .post(`/api/incidents/${incId}/meetings`)
+      .post('/api/imc-meetings')
       .set('Authorization', `Bearer ${imcLeadToken}`)
-      .send({ meetingDate: yesterdayIst, startTime: '11:00', venue: 'Board Room', agenda: 'Past meeting' })
+      .send({ title: '', meetingDate: tomorrowIst, startTime: '11:00', venue: 'Board Room', agenda: 'No title' })
       .expect(400);
 
     await request(app)
-      .post(`/api/incidents/${incId}/meetings`)
+      .post('/api/imc-meetings')
       .set('Authorization', `Bearer ${imcLeadToken}`)
-      .send({ meetingDate: tomorrowIst, startTime: '11:00', endTime: '10:30', venue: 'Board Room', agenda: 'Bad time' })
+      .send({ title: 'Past meeting', meetingDate: yesterdayIst, startTime: '11:00', venue: 'Board Room', agenda: 'Past' })
       .expect(400);
 
-    // 7. Convenor schedules Meeting #1 -> NOW Regular IMC Member IS notified!
+    await request(app)
+      .post('/api/imc-meetings')
+      .set('Authorization', `Bearer ${imcLeadToken}`)
+      .send({ title: 'Bad end time', meetingDate: tomorrowIst, startTime: '11:00', endTime: '10:30', venue: 'Board Room', agenda: 'Bad time' })
+      .expect(400);
+
+    // 7. Convenor schedules General Meeting #1 -> IMC/MTG/YYYY/NNN auto-assigned & Regular IMC Member notified!
     const sched1 = await request(app)
-      .post(`/api/incidents/${incId}/meetings`)
+      .post('/api/imc-meetings')
       .set('Authorization', `Bearer ${imcLeadToken}`)
       .send({
+        title: `Monthly IMC Quality Review ${tag}`,
         meetingDate: dayAfterIst,
         startTime: '10:30',
         endTime: '11:30',
         venue: 'Board Room 3F',
-        agenda: `Initial IMC discussion ${tag}`
+        agenda: `Initial committee agenda ${tag}`
       })
       .expect(201);
 
     const mtg1Id = sched1.body.meeting.id;
-    assert.equal(sched1.body.meeting.meeting_number, 1);
+    createdMeetingIds.push(mtg1Id);
+    assert.match(sched1.body.meeting.meeting_ref, /^IMC\/MTG\/\d{4}\/\d{3,}$/);
+    assert.equal(sched1.body.meeting.status, 'scheduled');
 
-    const memberMeetingNotif = await query(
-      `SELECT title FROM notifications WHERE incident_id = $1 AND user_id = $2 AND type = 'imc_meeting'`,
-      [incId, imcMemberUser.id]
+    const memberMeetingNotif1 = await query(
+      `SELECT id, incident_id, title FROM notifications WHERE incident_id IS NULL AND user_id = $1 AND type = 'imc_meeting'`,
+      [imcMemberUser.id]
     );
-    assert.ok(memberMeetingNotif.rows.length >= 1, 'Regular IMC Member must be notified when offline IMC meeting is scheduled');
+    assert.equal(memberMeetingNotif1.rows.length, 1, 'Regular IMC Member must receive standalone imc_meeting notification');
 
-    // 8. Reschedule Meeting #1 to tomorrow -> resets 1-day reminder and triggers 1-day-before cron!
-    await request(app)
-      .put(`/api/incidents/${incId}/meetings/${mtg1Id}/reschedule`)
+    // 8. Schedule General Meeting #2 overlapping same date/time -> allowed with non-blocking overlappingMeetings notice
+    const sched2 = await request(app)
+      .post('/api/imc-meetings')
       .set('Authorization', `Bearer ${imcLeadToken}`)
       .send({
+        title: `Emergency Safety Brief ${tag}`,
+        meetingDate: dayAfterIst,
+        startTime: '11:00',
+        endTime: '12:00',
+        venue: 'Seminar Hall',
+        agenda: `Overlap check ${tag}`
+      })
+      .expect(201);
+    const mtg2Id = sched2.body.meeting.id;
+    createdMeetingIds.push(mtg2Id);
+    assert.ok(
+      Array.isArray(sched2.body.overlappingMeetings) &&
+      sched2.body.overlappingMeetings.some((o) => o.id === mtg1Id),
+      'Overlapping active meeting must be flagged as non-blocking warning'
+    );
+
+    // 9. Edit ONLY Title/Agenda on Meeting #1 -> keeps status 'scheduled', scheduleChanged=false, still notifies IMC members
+    const editTitleRes = await request(app)
+      .put(`/api/imc-meetings/${mtg1Id}`)
+      .set('Authorization', `Bearer ${imcLeadToken}`)
+      .send({
+        title: `Monthly IMC Quality Review (Revised) ${tag}`,
+        meetingDate: dayAfterIst,
+        startTime: '10:30',
+        endTime: '11:30',
+        venue: 'Board Room 3F',
+        agenda: `Updated agenda items ${tag}`
+      })
+      .expect(200);
+    assert.equal(editTitleRes.body.scheduleChanged, false);
+    assert.equal(editTitleRes.body.meeting.status, 'scheduled');
+
+    // 10. Reschedule Date/Time/Venue on Meeting #1 to tomorrow -> status becomes 'rescheduled', resets 1-day reminder
+    const reschedRes = await request(app)
+      .put(`/api/imc-meetings/${mtg1Id}`)
+      .set('Authorization', `Bearer ${imcLeadToken}`)
+      .send({
+        title: `Monthly IMC Quality Review (Revised) ${tag}`,
         meetingDate: tomorrowIst,
         startTime: '14:00',
         endTime: '15:00',
         venue: 'Conference Hall B',
-        agenda: `Updated agenda ${tag}`,
+        agenda: `Updated agenda items ${tag}`,
         reason: 'Room conflict'
       })
       .expect(200);
+    assert.equal(reschedRes.body.scheduleChanged, true);
+    assert.equal(reschedRes.body.meeting.status, 'rescheduled');
 
     // Upcoming meetings endpoint lists Meeting #1
     const upcomingRes = await request(app)
-      .get('/api/incidents/meetings/upcoming')
+      .get('/api/imc-meetings/upcoming')
       .set('Authorization', `Bearer ${imcMemberToken}`)
       .expect(200);
     assert.ok(upcomingRes.body.some((m) => m.id === mtg1Id && m.status === 'rescheduled'));
@@ -348,78 +411,112 @@ describe('Features 1, 2 & 3: IMC Meetings, Convenor-Only Notifications, and Foll
     const mtg1AfterRem = await query('SELECT reminder_1d_sent_at FROM imc_meetings WHERE id = $1', [mtg1Id]);
     assert.ok(mtg1AfterRem.rows[0].reminder_1d_sent_at);
 
-    // 9. Complete Meeting #1 with minutes & PDF file
+    // Count notifications for Regular IMC Member right before completion
+    const notifCountBeforeCompleteRes = await query(
+      `SELECT COUNT(*)::int AS cnt FROM notifications WHERE user_id = $1 AND type = 'imc_meeting'`,
+      [imcMemberUser.id]
+    );
+    const notifCountBeforeComplete = notifCountBeforeCompleteRes.rows[0].cnt;
+
+    // 11. Complete Meeting #1 with notes & 1 PDF file -> ZERO new notification sent
     const compRes = await request(app)
-      .post(`/api/incidents/${incId}/meetings/${mtg1Id}/complete`)
+      .post(`/api/imc-meetings/${mtg1Id}/complete`)
       .set('Authorization', `Bearer ${imcLeadToken}`)
       .field('meetingNotes', `Confidential committee minutes ${tag}`)
-      .attach('attachments', VALID_PDF_BUFFER, { filename: 'minutes.pdf', contentType: 'application/pdf' })
+      .attach('attachments', VALID_PDF_BUFFER, { filename: 'minutes_1.pdf', contentType: 'application/pdf' })
       .expect(200);
     assert.equal(compRes.body.meeting.status, 'completed');
+    assert.equal(compRes.body.meeting.attachments.length, 1);
+
+    // 12. Post-completion minutes update: edit notes & add a 2nd minutes PDF (still ZERO new notification!)
+    const updMinRes = await request(app)
+      .put(`/api/imc-meetings/${mtg1Id}/minutes`)
+      .set('Authorization', `Bearer ${imcLeadToken}`)
+      .field('meetingNotes', `Updated signed committee minutes ${tag}`)
+      .attach('attachments', VALID_PDF_BUFFER, { filename: 'minutes_2.pdf', contentType: 'application/pdf' })
+      .expect(200);
+    assert.equal(updMinRes.body.meeting.attachments.length, 2);
+
+    // Enforces 5-file cap (2 existing + 4 new = 6 -> 400)
+    await request(app)
+      .put(`/api/imc-meetings/${mtg1Id}/minutes`)
+      .set('Authorization', `Bearer ${imcLeadToken}`)
+      .attach('attachments', VALID_PDF_BUFFER, { filename: 'extra1.pdf', contentType: 'application/pdf' })
+      .attach('attachments', VALID_PDF_BUFFER, { filename: 'extra2.pdf', contentType: 'application/pdf' })
+      .attach('attachments', VALID_PDF_BUFFER, { filename: 'extra3.pdf', contentType: 'application/pdf' })
+      .attach('attachments', VALID_PDF_BUFFER, { filename: 'extra4.pdf', contentType: 'application/pdf' })
+      .expect(400);
+
+    // Remove mistaken minutes file: Admin blocked (403), Convenor succeeds (200)
+    const attToDelete = updMinRes.body.meeting.attachments[1];
+    const remainingAtt = updMinRes.body.meeting.attachments[0];
+
+    await request(app)
+      .delete(`/api/imc-meetings/${mtg1Id}/minutes/${attToDelete.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(403);
+
+    const delAttRes = await request(app)
+      .delete(`/api/imc-meetings/${mtg1Id}/minutes/${attToDelete.id}`)
+      .set('Authorization', `Bearer ${imcLeadToken}`)
+      .expect(200);
+    assert.equal(delAttRes.body.meeting.attachments.length, 1);
+
+    // Verify ZERO notifications were sent during completion, minutes update, or file removal
+    const notifCountAfterMinutesRes = await query(
+      `SELECT COUNT(*)::int AS cnt FROM notifications WHERE user_id = $1 AND type = 'imc_meeting'`,
+      [imcMemberUser.id]
+    );
+    assert.equal(
+      notifCountAfterMinutesRes.rows[0].cnt,
+      notifCountBeforeComplete,
+      'Completing a meeting or editing/uploading/removing minutes must NOT send any notifications'
+    );
 
     // Completed meeting cannot be cancelled
     await request(app)
-      .post(`/api/incidents/${incId}/meetings/${mtg1Id}/cancel`)
+      .post(`/api/imc-meetings/${mtg1Id}/cancel`)
       .set('Authorization', `Bearer ${imcLeadToken}`)
       .send({ reason: 'Too late' })
       .expect(400);
 
-    // 10. Schedule Meeting #2 & Cancel it (mandatory reason)
-    const sched2 = await request(app)
-      .post(`/api/incidents/${incId}/meetings`)
-      .set('Authorization', `Bearer ${imcLeadToken}`)
-      .send({
-        meetingDate: dayAfterIst,
-        startTime: '15:00',
-        venue: 'Seminar Room',
-        agenda: `Follow-up meeting ${tag}`
-      })
-      .expect(201);
-    const mtg2Id = sched2.body.meeting.id;
-    assert.equal(sched2.body.meeting.meeting_number, 2);
-
+    // 13. Cancel Meeting #2 (mandatory reason; notifies IMC members)
     await request(app)
-      .post(`/api/incidents/${incId}/meetings/${mtg2Id}/cancel`)
+      .post(`/api/imc-meetings/${mtg2Id}/cancel`)
       .set('Authorization', `Bearer ${imcLeadToken}`)
       .send({ reason: '' })
       .expect(400);
 
     await request(app)
-      .post(`/api/incidents/${incId}/meetings/${mtg2Id}/cancel`)
+      .post(`/api/imc-meetings/${mtg2Id}/cancel`)
       .set('Authorization', `Bearer ${imcLeadToken}`)
-      .send({ reason: 'Consensus already reached' })
+      .send({ reason: 'Merged with monthly review' })
       .expect(200);
 
-    // 11. Privacy check (F1.6 A): Reporter sees zero meetings, zero meeting events, zero minutes attachments, and gets 403 on meeting attachment download
-    const repDetail = await request(app)
-      .get(`/api/incidents/${incId}`)
-      .set('Authorization', `Bearer ${reporterToken}`)
-      .expect(200);
-    assert.deepEqual(repDetail.body.meetings, []);
-    assert.equal(
-      repDetail.body.events.some((e) => String(e.event_type).startsWith('IMC_MEETING_')),
-      false,
-      'Non-privileged users must NEVER see IMC meeting events in Case Story'
+    const notifCountAfterCancelRes = await query(
+      `SELECT COUNT(*)::int AS cnt FROM notifications WHERE user_id = $1 AND type = 'imc_meeting'`,
+      [imcMemberUser.id]
     );
     assert.equal(
-      repDetail.body.attachments.some((a) => a.stage === 'imc_meeting_minutes'),
-      false,
-      'Non-privileged users must NEVER see IMC meeting minutes attachments'
+      notifCountAfterCancelRes.rows[0].cnt,
+      notifCountBeforeComplete + 1,
+      'Cancelling a meeting must notify active IMC members'
     );
+
+    // 14. Privacy check: Reporter blocked (403) from downloading standalone meeting minutes; Admin Attachments lists it
     await request(app)
-      .get(`/api/incidents/${incId}/meetings`)
+      .get(`/api/attachments/${remainingAtt.id}/download`)
       .set('Authorization', `Bearer ${reporterToken}`)
       .expect(403);
 
-    const minutesAttRes = await query(
-      `SELECT id FROM attachments WHERE incident_id = $1 AND stage = 'imc_meeting_minutes' LIMIT 1`,
-      [incId]
+    const adminAttList = await request(app)
+      .get('/api/admin/attachments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    assert.ok(
+      adminAttList.body.some((a) => a.id === remainingAtt.id && a.reference_id === sched1.body.meeting.meeting_ref),
+      'Admin Attachments registry must include standalone meeting minutes under meeting_ref'
     );
-    assert.ok(minutesAttRes.rows[0]?.id);
-    await request(app)
-      .get(`/api/attachments/${minutesAttRes.rows[0].id}/download`)
-      .set('Authorization', `Bearer ${reporterToken}`)
-      .expect(403);
   });
 
   test('F3 (Formal Letters & Trainer Follow-Up): Mandatory days, Lockdown-safe employee-only submission, Convenor-only deadline modify & timer reset, 08:00 AM R1/R2 Management Office Email ONLY, rework fresh days & Management closure', async () => {

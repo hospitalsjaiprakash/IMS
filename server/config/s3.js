@@ -1,4 +1,4 @@
-const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
 // Cloudflare R2 / S3 Client Initialization
@@ -95,10 +95,24 @@ async function getPresignedDownloadUrl(key, downloadFilename = null, expiresIn =
   return await getSignedUrl(s3Client, command, { expiresIn });
 }
 
+/**
+ * Delete an object from Cloudflare R2 (best-effort cleanup for removed minutes files)
+ * @param {string} key R2 object key
+ */
+async function deleteFromR2(key) {
+  if (!s3Client || !process.env.S3_BUCKET_NAME || !key) return;
+  const command = new DeleteObjectCommand({
+    Bucket: process.env.S3_BUCKET_NAME,
+    Key: key
+  });
+  return await s3Client.send(command);
+}
+
 module.exports = {
   s3Client,
   isR2Configured,
   uploadToR2,
   downloadFromR2,
-  getPresignedDownloadUrl
+  getPresignedDownloadUrl,
+  deleteFromR2
 };

@@ -318,62 +318,70 @@ const templates = {
     };
   },
 
-  // ── 16. IMC Offline Committee Meeting Scheduled ───────────────────────────
-  imcMeetingScheduled: (incident, member, meeting, scheduledByName, portalUrl) => {
+  // ── 16. General IMC Offline Committee Meeting Scheduled ───────────────────
+  imcMeetingScheduled: (member, meeting, scheduledByName, portalUrl) => {
     const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const timeRange = meeting.endTimeDisplay ? `${meeting.startTimeDisplay} – ${meeting.endTimeDisplay}` : meeting.startTimeDisplay;
     return {
-      subject: `[JPHRC IMS] IMC Committee Meeting #${meeting.meetingNumber} Scheduled – ${incident.reference_id}`,
+      subject: `[JPHRC IMS] IMC Committee Meeting Scheduled (${meeting.meetingRef}) – ${meeting.title}`,
       html: baseTemplate(`
         <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(member.full_name || 'IMC Member')},</p>
         <h2 style="margin:0 0 18px; color:#1e3a8a; font-size:21px;">In-Person IMC Committee Meeting Scheduled</h2>
-        <p style="color:#475569; font-size:14px; line-height:1.7;">The IMC Convenor (<strong>${esc(scheduledByName)}</strong>) has scheduled offline IMC Committee Meeting <strong>#${meeting.meetingNumber}</strong> for Incident <strong>${esc(incident.reference_id)}</strong>.</p>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">The IMC Lead / Convenor (<strong>${esc(scheduledByName)}</strong>) has scheduled an offline IMC Committee Meeting.</p>
         <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #4f46e5; border-radius:8px; padding:16px 20px; margin:18px 0; font-size:13.5px; color:#1e293b; line-height:1.7;">
+          <div><strong>Meeting Ref:</strong> <span style="font-family:monospace;">${esc(meeting.meetingRef)}</span></div>
+          <div><strong>Title:</strong> ${esc(meeting.title)}</div>
           <div><strong>Date:</strong> ${esc(meeting.dateDisplay)}</div>
           <div><strong>Time:</strong> ${esc(timeRange)} IST</div>
           <div><strong>Venue:</strong> ${esc(meeting.venue)}</div>
           <div><strong>Agenda:</strong> ${esc(meeting.agenda)}</div>
         </div>
-        ${portalUrl ? actionButton('View Incident & Meeting Details', portalUrl) : ''}
+        ${portalUrl ? actionButton('View IMC Meetings in IMS', portalUrl) : ''}
       `)
     };
   },
 
-  // ── 17. IMC Offline Committee Meeting Rescheduled (Old vs New) ────────────
-  imcMeetingRescheduled: (incident, member, { meetingNumber, oldDetails, newDetails, reason, updatedByName, portalUrl }) => {
+  // ── 17. General IMC Offline Committee Meeting Rescheduled / Updated ───────
+  imcMeetingRescheduled: (member, { meetingRef, scheduleChanged = true, oldDetails, newDetails, reason, updatedByName, portalUrl }) => {
     const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const heading = scheduleChanged ? 'IMC Committee Meeting Rescheduled' : 'IMC Committee Meeting Details Updated';
+    const subjectVerb = scheduleChanged ? 'Rescheduled' : 'Details Updated';
+    const intro = scheduleChanged
+      ? `The IMC Lead / Convenor (<strong>${esc(updatedByName)}</strong>) has rescheduled IMC Committee Meeting <strong>${esc(meetingRef)}</strong>.`
+      : `The IMC Lead / Convenor (<strong>${esc(updatedByName)}</strong>) has updated the title/agenda for IMC Committee Meeting <strong>${esc(meetingRef)}</strong> (date, time, and venue remain unchanged).`;
     return {
-      subject: `[JPHRC IMS] IMC Committee Meeting #${meetingNumber} Rescheduled – ${incident.reference_id}`,
+      subject: `[JPHRC IMS] IMC Committee Meeting ${subjectVerb} (${meetingRef}) – ${newDetails.title}`,
       html: baseTemplate(`
         <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(member.full_name || 'IMC Member')},</p>
-        <h2 style="margin:0 0 18px; color:#b45309; font-size:21px;">IMC Committee Meeting #${meetingNumber} Rescheduled</h2>
-        <p style="color:#475569; font-size:14px; line-height:1.7;">The IMC Convenor (<strong>${esc(updatedByName)}</strong>) has rescheduled the in-person IMC Committee meeting for Incident <strong>${esc(incident.reference_id)}</strong>.</p>
+        <h2 style="margin:0 0 18px; color:${scheduleChanged ? '#b45309' : '#1e3a8a'}; font-size:21px;">${heading}</h2>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">${intro}</p>
         <table width="100%" cellpadding="8" cellspacing="0" style="border-collapse:collapse; margin:16px 0; font-size:13px; border:1px solid #e2e8f0;">
           <tr style="background:#f1f5f9;">
             <th align="left" style="border-bottom:1px solid #e2e8f0;">Field</th>
             <th align="left" style="border-bottom:1px solid #e2e8f0; color:#64748b;">Previous</th>
             <th align="left" style="border-bottom:1px solid #e2e8f0; color:#065f46;">Updated</th>
           </tr>
+          <tr><td style="border-bottom:1px solid #f1f5f9;"><strong>Title</strong></td><td style="border-bottom:1px solid #f1f5f9; color:#64748b;">${esc(oldDetails.title)}</td><td style="border-bottom:1px solid #f1f5f9; font-weight:600; color:#0f172a;">${esc(newDetails.title)}</td></tr>
           <tr><td style="border-bottom:1px solid #f1f5f9;"><strong>Date</strong></td><td style="border-bottom:1px solid #f1f5f9; color:#64748b;">${esc(oldDetails.dateDisplay)}</td><td style="border-bottom:1px solid #f1f5f9; font-weight:600; color:#0f172a;">${esc(newDetails.dateDisplay)}</td></tr>
           <tr><td style="border-bottom:1px solid #f1f5f9;"><strong>Time (IST)</strong></td><td style="border-bottom:1px solid #f1f5f9; color:#64748b;">${esc(oldDetails.timeDisplay)}</td><td style="border-bottom:1px solid #f1f5f9; font-weight:600; color:#0f172a;">${esc(newDetails.timeDisplay)}</td></tr>
           <tr><td style="border-bottom:1px solid #f1f5f9;"><strong>Venue</strong></td><td style="border-bottom:1px solid #f1f5f9; color:#64748b;">${esc(oldDetails.venue)}</td><td style="border-bottom:1px solid #f1f5f9; font-weight:600; color:#0f172a;">${esc(newDetails.venue)}</td></tr>
           <tr><td><strong>Agenda</strong></td><td style="color:#64748b;">${esc(oldDetails.agenda)}</td><td style="font-weight:600; color:#0f172a;">${esc(newDetails.agenda)}</td></tr>
         </table>
-        ${reason ? `<p style="color:#475569; font-size:13px;"><strong>Reason:</strong> ${esc(reason)}</p>` : ''}
-        ${portalUrl ? actionButton('View Updated Meeting', portalUrl) : ''}
+        ${reason ? `<p style="color:#475569; font-size:13px;"><strong>Note / Reason:</strong> ${esc(reason)}</p>` : ''}
+        ${portalUrl ? actionButton('View Updated Meeting in IMS', portalUrl) : ''}
       `)
     };
   },
 
-  // ── 18. IMC Offline Committee Meeting Cancelled ───────────────────────────
-  imcMeetingCancelled: (incident, member, { meetingNumber, dateDisplay, timeDisplay, venue, reason, cancelledByName }) => {
+  // ── 18. General IMC Offline Committee Meeting Cancelled ───────────────────
+  imcMeetingCancelled: (member, { meetingRef, title, dateDisplay, timeDisplay, venue, reason, cancelledByName }) => {
     const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     return {
-      subject: `[JPHRC IMS] IMC Committee Meeting #${meetingNumber} Cancelled – ${incident.reference_id}`,
+      subject: `[JPHRC IMS] IMC Committee Meeting Cancelled (${meetingRef}) – ${title}`,
       html: baseTemplate(`
         <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(member.full_name || 'IMC Member')},</p>
-        <h2 style="margin:0 0 18px; color:#991b1b; font-size:21px;">IMC Committee Meeting #${meetingNumber} Cancelled</h2>
-        <p style="color:#475569; font-size:14px; line-height:1.7;">The in-person IMC Committee meeting for Incident <strong>${esc(incident.reference_id)}</strong> (${esc(dateDisplay)} at ${esc(timeDisplay)} IST, Venue: ${esc(venue)}) has been cancelled by <strong>${esc(cancelledByName)}</strong>.</p>
+        <h2 style="margin:0 0 18px; color:#991b1b; font-size:21px;">IMC Committee Meeting Cancelled</h2>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">In-person IMC Committee Meeting <strong>${esc(meetingRef)}</strong> ("<strong>${esc(title)}</strong>", ${esc(dateDisplay)} at ${esc(timeDisplay)} IST, Venue: ${esc(venue)}) has been cancelled by <strong>${esc(cancelledByName)}</strong>.</p>
         <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:14px 18px; margin:18px 0; color:#991b1b; font-size:13.5px;">
           <strong>Cancellation Reason:</strong> ${esc(reason)}
         </div>
@@ -381,23 +389,25 @@ const templates = {
     };
   },
 
-  // ── 19. IMC Meeting 1-Day-Before Reminder (08:00 AM) ──────────────────────
-  imcMeetingReminder: (incident, member, meeting, portalUrl) => {
+  // ── 19. General IMC Meeting 1-Day-Before Reminder (08:00 AM) ──────────────
+  imcMeetingReminder: (member, meeting, portalUrl) => {
     const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const timeRange = meeting.endTimeDisplay ? `${meeting.startTimeDisplay} – ${meeting.endTimeDisplay}` : meeting.startTimeDisplay;
     return {
-      subject: `[JPHRC IMS] Reminder: IMC Committee Meeting Tomorrow (${meeting.dateDisplay}) – ${incident.reference_id}`,
+      subject: `[JPHRC IMS] Reminder: IMC Committee Meeting Tomorrow (${meeting.meetingRef}) – ${meeting.title}`,
       html: baseTemplate(`
         <p style="margin:0 0 6px; color:#64748b; font-size:13px;">Dear ${esc(member.full_name || 'IMC Member')},</p>
         <h2 style="margin:0 0 18px; color:#1e3a8a; font-size:21px;">Reminder: IMC Meeting Scheduled Tomorrow</h2>
-        <p style="color:#475569; font-size:14px; line-height:1.7;">This is a 1-day-before reminder for offline IMC Committee Meeting <strong>#${meeting.meetingNumber}</strong> regarding Incident <strong>${esc(incident.reference_id)}</strong>.</p>
+        <p style="color:#475569; font-size:14px; line-height:1.7;">This is a 1-day-before reminder for offline IMC Committee Meeting <strong>${esc(meeting.meetingRef)}</strong>.</p>
         <div style="background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #2563eb; border-radius:8px; padding:16px 20px; margin:18px 0; font-size:13.5px; color:#1e293b; line-height:1.7;">
+          <div><strong>Meeting Ref:</strong> <span style="font-family:monospace;">${esc(meeting.meetingRef)}</span></div>
+          <div><strong>Title:</strong> ${esc(meeting.title)}</div>
           <div><strong>Date:</strong> ${esc(meeting.dateDisplay)}</div>
           <div><strong>Time:</strong> ${esc(timeRange)} IST</div>
           <div><strong>Venue:</strong> ${esc(meeting.venue)}</div>
           <div><strong>Agenda:</strong> ${esc(meeting.agenda)}</div>
         </div>
-        ${portalUrl ? actionButton('Open Incident Dossier', portalUrl) : ''}
+        ${portalUrl ? actionButton('View IMC Meetings in IMS', portalUrl) : ''}
       `)
     };
   },

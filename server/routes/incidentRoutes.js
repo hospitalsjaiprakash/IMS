@@ -6,7 +6,6 @@ const incidentWorkflowController = require('../controllers/incidentWorkflowContr
 const incidentActionsController = require('../controllers/incidentActionsController');
 const incidentLettersController = require('../controllers/incidentLettersController');
 const incidentTrainersController = require('../controllers/incidentTrainersController');
-const incidentMeetingsController = require('../controllers/incidentMeetingsController');
 const { setUploadStage, uploadIncidentAttachments } = require('../middleware/upload');
 
 // Base list, create, stats, export
@@ -14,7 +13,6 @@ router.get('/', authenticate, incidentsController.getIncidents);
 router.post('/', authenticate, setUploadStage('submission'), uploadIncidentAttachments, incidentsController.createIncident);
 router.get('/stats', authenticate, incidentsController.getDashboardStats);
 router.get('/export', authenticate, incidentsController.exportIncidents);
-router.get('/meetings/upcoming', authenticate, authorize('imc', 'head_management', 'system_admin'), incidentMeetingsController.getUpcomingImcMeetings);
 router.get('/:id', authenticate, incidentsController.getIncident);
 
 // Employee & Category Reviewer actions (strictly isolated to active Staff/Employee view)
@@ -71,12 +69,5 @@ router.post('/:id/trainers/submit-report', authenticate, setUploadStage('trainer
 router.post('/:id/trainers/imc-verify', authenticate, authorize('imc', 'system_admin'), incidentTrainersController.imcVerifyTraining);
 router.put('/:id/trainers/:assignmentId/deadline', authenticate, authorize('imc'), incidentTrainersController.modifyTrainerDeadline);
 router.post('/:id/trainers/management-close', authenticate, authorize('head_management', 'system_admin'), incidentTrainersController.managementCloseTraining);
-
-// Offline IMC Committee Meetings Workflow (Privileged view; strictly IMC Convenor for mutations)
-router.get('/:id/meetings', authenticate, authorize('imc', 'head_management', 'system_admin'), incidentMeetingsController.getIncidentMeetings);
-router.post('/:id/meetings', authenticate, authorize('imc'), incidentMeetingsController.scheduleMeeting);
-router.put('/:id/meetings/:meetingId/reschedule', authenticate, authorize('imc'), incidentMeetingsController.rescheduleMeeting);
-router.post('/:id/meetings/:meetingId/complete', authenticate, authorize('imc'), setUploadStage('imc_meeting_minutes'), uploadIncidentAttachments, incidentMeetingsController.completeMeeting);
-router.post('/:id/meetings/:meetingId/cancel', authenticate, authorize('imc'), incidentMeetingsController.cancelMeeting);
 
 module.exports = router;

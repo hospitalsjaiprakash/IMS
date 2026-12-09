@@ -55,6 +55,7 @@ export default function AdminAttachmentsPage() {
       if (!groups[att.reference_id]) {
         groups[att.reference_id] = {
           incidentId: att.incident_id,
+          meetingId: att.meeting_id,
           referenceId: att.reference_id,
           files: [],
           totalSize: 0,
@@ -265,12 +266,21 @@ export default function AdminAttachmentsPage() {
                         </td>
                         <td className="px-4 py-3 font-medium text-slate-600">{formatBytes(group.totalSize)}</td>
                         <td className="px-4 py-3 text-right space-x-2" onClick={(e) => e.stopPropagation()}>
-                          <Link
-                            to={`/incidents/${encodeURIComponent(group.incidentId)}`}
-                            className="btn-secondary py-1.5 px-3 text-xs inline-flex items-center gap-1"
-                          >
-                            <Eye size={14} /> View
-                          </Link>
+                          {group.incidentId ? (
+                            <Link
+                              to={`/incidents/${encodeURIComponent(group.incidentId)}`}
+                              className="btn-secondary py-1.5 px-3 text-xs inline-flex items-center gap-1"
+                            >
+                              <Eye size={14} /> View
+                            </Link>
+                          ) : group.meetingId ? (
+                            <Link
+                              to="/imc/meetings"
+                              className="btn-secondary py-1.5 px-3 text-xs inline-flex items-center gap-1"
+                            >
+                              <Eye size={14} /> View Meetings
+                            </Link>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() => handleBulkDownload(group)}

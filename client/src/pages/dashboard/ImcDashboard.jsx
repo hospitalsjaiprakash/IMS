@@ -9,7 +9,7 @@ import { AccountabilityPipelineStepper } from '../../components/dashboard/Accoun
 import { MonthlySeverityCharts } from '../../components/dashboard/MonthlySeverityCharts';
 import { CategoryAnalyticsTable } from '../../components/dashboard/CategoryAnalyticsTable';
 import {
-  CheckCircle, Timer, Paperclip, Search, Users, ShieldCheck, FileText, Eye, RefreshCw, Calendar, Clock, MapPin
+  CheckCircle, Timer, Paperclip, Search, Users, ShieldCheck, FileText, Eye, RefreshCw, Calendar, Clock, MapPin, Plus
 } from 'lucide-react';
 import { formatDate, formatDuration, formatHHMM12h } from '../../utils/helpers';
 
@@ -190,9 +190,9 @@ export default function ImcDashboard() {
             <AccountabilityPipelineStepper totals={totals} title="Review & Accountability" mgmtLabel="3. Mgmt Feedback" />
           </div>
 
-          {/* Upcoming Offline IMC Committee Meetings (F1.6 A) */}
+          {/* Upcoming Offline IMC Committee Meetings (Standalone General Scheduler) */}
           <div className="card overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-indigo-50/50">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-200 bg-indigo-50/50">
               <div className="flex items-center gap-2">
                 <Calendar size={16} className="text-indigo-600" />
                 <h3 className="text-sm font-semibold text-slate-800">Upcoming IMC Committee Meetings</h3>
@@ -202,7 +202,24 @@ export default function ImcDashboard() {
                   </span>
                 )}
               </div>
-              <span className="text-[11px] text-slate-500">Offline in-person sessions</span>
+              <div className="flex items-center gap-2">
+                {user?.role === 'imc' && Boolean(user?.isImcLead || user?.is_imc_lead) && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/imc/meetings?schedule=1')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors"
+                  >
+                    <Plus size={13} /> Schedule Meeting
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate('/imc/meetings')}
+                  className="text-xs text-indigo-600 hover:underline font-semibold"
+                >
+                  View all →
+                </button>
+              </div>
             </div>
             <div className="divide-y divide-slate-100">
               {upcomingMeetings.length === 0 ? (
@@ -216,17 +233,17 @@ export default function ImcDashboard() {
                 return (
                   <div
                     key={mtg.id}
-                    onClick={() => navigate(`/incidents/${encodeURIComponent(mtg.incident_id)}`)}
+                    onClick={() => navigate('/imc/meetings')}
                     className="flex items-center justify-between gap-4 px-5 py-3 hover:bg-slate-50 cursor-pointer transition-colors"
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono text-xs font-bold text-indigo-700">{mtg.reference_id}</span>
+                        <span className="font-mono text-xs font-bold text-indigo-700">{mtg.meeting_ref}</span>
                         <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
-                          Meeting #{mtg.meeting_number} · {mtg.status}
+                          {mtg.status}
                         </span>
                         <span className="text-xs font-semibold text-slate-800 truncate">
-                          {mtg.agenda}
+                          {mtg.title}
                         </span>
                       </div>
                       <div className="flex items-center gap-3 flex-wrap text-[11px] text-slate-500">
@@ -245,11 +262,11 @@ export default function ImcDashboard() {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        navigate(`/incidents/${encodeURIComponent(mtg.incident_id)}`);
+                        navigate('/imc/meetings');
                       }}
                       className="flex items-center gap-1 px-3 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg text-xs font-medium border border-indigo-200 shrink-0"
                     >
-                      <Eye size={13} /> Open Case
+                      <Eye size={13} /> Open Meetings
                     </button>
                   </div>
                 );
